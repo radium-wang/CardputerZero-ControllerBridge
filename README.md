@@ -6,7 +6,9 @@
 
 ## 在 Mac 上试用像素界面
 
-设计预览支持标准 DualSense、DualSense Edge、初代 Joy-Con 和 Switch Pro 四种按键图。自检页按左右切换模拟型号，Edge 按 Enter 翻面。连接兼容手柄后，浏览器可按识别出的型号显示输入，实际可读按键因系统与驱动而异。Apple Silicon Mac 可用带机身外壳的 CardputerZero 模拟器打开这一界面。ARM64 预览安装包的入口仍为终端菜单。[运行说明](design-previews/emulator/README.md) · [四款自检画面](design-previews/cardputerzero-simulator-models.png)
+Apple Silicon Mac 可以在带机身外壳的 CardputerZero 模拟器里试用四款按键图。自检页按左右切换预览型号，Edge 按 Enter 翻面。按键沿键帽亮起，两支摇杆的实时坐标显示在握把之间。连接兼容手柄后，界面按识别到的型号切换，实际可读按键取决于系统与驱动。[运行说明](design-previews/emulator/README.md) · [四款自检画面](design-previews/cardputerzero-simulator-models.png)
+
+按 Tab 打开反馈测试。界面根据系统报告的能力提供握把振动或 DualSense 的 L2、R2 阻力测试。未连接手柄时可演示操作流程。确认实际振感需要接入实体手柄。ARM64 预览安装包使用终端菜单。
 
 ## 安装和连接
 

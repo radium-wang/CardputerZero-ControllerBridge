@@ -10,6 +10,10 @@ const readline = require('node:readline');
 const { inflateSync } = require('node:zlib');
 const { pathToFileURL } = require('node:url');
 
+const {feedbackBridge} = require('./feedback.cjs');
+const feedback = feedbackBridge(process.env.DS5_FEEDBACK);
+let mainFrame, feedbackContext;
+
 const WIDTH = 320;
 const HEIGHT = 170;
 const chrome = process.env.DS5_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -93,6 +97,23 @@ function receive(chunk) {
   while ((end = partial.indexOf('\0')) >= 0) {
     const message = JSON.parse(partial.slice(0, end));
     partial = partial.slice(end + 1);
+    if (message.sessionId === session && message.method === 'Runtime.executionContextCreated') {
+      const c=message.params.context;
+      if(c.auxData?.isDefault && c.auxData.frameId===mainFrame && c.origin.startsWith('file://')) feedbackContext=c.id;
+    }
+    if (message.sessionId === session && message.method === 'Runtime.executionContextDestroyed' && message.params.executionContextId===feedbackContext) feedbackContext=undefined;
+    if (message.sessionId === session && message.method === 'Runtime.bindingCalled' && message.params.name==='dsFeedbackCall') {
+      const contextId=message.params.executionContextId;
+      if(contextId!==feedbackContext) continue;
+      try {
+        const call=JSON.parse(message.params.payload);
+        feedback.handle(call).then(result=>{
+          if(!result || contextId!==feedbackContext || stopping) return;
+          return request('Runtime.evaluate',{contextId,expression:`window.dsFeedbackReply(${call.id},${JSON.stringify(result)})`});
+        }).catch(fail);
+      } catch { /* Only the local app's validated messages enter the feedback service. */ }
+      continue;
+    }
     if (message.sessionId === session && message.method === 'Runtime.bindingCalled' &&
         message.params.name === 'dsFrameInvalidated') {
       draw().catch(fail);
@@ -134,7 +155,9 @@ async function open() {
   if (!tab) throw Error('Chrome did not create a page');
   session = (await request('Target.attachToTarget', {targetId: tab.targetId, flatten: true})).sessionId;
   await request('Page.enable');
+  mainFrame=(await request('Page.getFrameTree')).frameTree.frame.id;
   await request('Runtime.enable');
+  await request('Runtime.addBinding',{name:'dsFeedbackCall'});
   await request('Runtime.addBinding', {name:'dsFrameInvalidated'});
   await request('Emulation.setDeviceMetricsOverride', {width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false});
   // Load on a trusted local-file origin so Gamepad API is available when
@@ -142,7 +165,7 @@ async function open() {
   const page = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:">' +
     '<style>html,body{margin:0;overflow:hidden}#ds5-receiver-design .ds-stage{padding:0!important}</style>' +
-    fragment + '</html>';
+    feedback.bootstrap + fragment + '</html>';
   const localPage = path.join(profile, 'device.html');
   await fs.writeFile(localPage, page);
   await request('Page.navigate', {url:pathToFileURL(localPage).href});
@@ -151,26 +174,59 @@ async function open() {
     await wait(20);
   }
   await evaluate("document.fonts.ready.then(()=>{const r=document.getElementById('ds-screen')?.getBoundingClientRect();if(r?.width!==320||r?.height!==170||r.x!==0||r.y!==0)throw Error('Invalid app viewport')})");
+  const startModel=process.env.DS5_CAPTURE_DIR?null:process.env.DS5_START_MODEL;
+  if(startModel){
+    if(!['ds5','edge','joycon','pro'].includes(startModel)) throw Error('Unknown DS5_START_MODEL');
+    const start = model => {
+      const select=document.querySelector('#ds-profile');
+      select.value=model;select.dispatchEvent(new Event('change',{bubbles:true}));
+      const rendered=document.querySelector('.ds-pad-body')?.dataset.model;
+      if(rendered!==model)throw Error('Requested model did not render: '+rendered);
+      return document.querySelector('#ds-section')?.textContent+' · '+select.selectedOptions[0].textContent;
+    };
+    console.error('Opened',await evaluate(`(${start})(${JSON.stringify(startModel)})`));
+  }
+  await evaluate(`new MutationObserver(()=>{if(!document.querySelector('#ds-feedback').hidden)window.dsFrameInvalidated('')})
+    .observe(document.querySelector('#ds-feedback'),{subtree:true,childList:true,characterData:true,attributes:true})`);
   await evaluate("for(const event of ['ds-controller-device','ds-controller-input'])document.addEventListener(event,()=>window.dsFrameInvalidated(''))");
 }
 
-let dirty = false, drawing = false, settleTimer, lastFrame;
-async function draw() {
+let dirty = false, drawing, settleTimer, lastFrame;
+function draw() {
   dirty = true;
-  if (drawing || stopping) return;
-  drawing = true;
-  try {
-    while (dirty && !stopping) {
-      dirty = false;
-      const shot = await request('Page.captureScreenshot', {format: 'png', fromSurface: true,
-        clip: {x: 0, y: 0, width: WIDTH, height: HEIGHT, scale: 1}});
-      const packet = framebuffer(Buffer.from(shot.data, 'base64'));
-      if (!stopping && (!lastFrame || !packet.equals(lastFrame))) {
-        await new Promise((resolve, reject) => process.stdout.write(packet, err => err ? reject(err) : resolve()));
-        lastFrame = packet;
-      }
+  if (!drawing) drawing = flushFrames().finally(() => { drawing = undefined; });
+  return drawing;
+}
+
+async function flushFrames() {
+  while (dirty && !stopping) {
+    dirty = false;
+    const shot = await request('Page.captureScreenshot', {format: 'png', fromSurface: true,
+      clip: {x: 0, y: 0, width: WIDTH, height: HEIGHT, scale: 1}});
+    const packet = framebuffer(Buffer.from(shot.data, 'base64'));
+    if (!stopping && (!lastFrame || !packet.equals(lastFrame))) {
+      await new Promise((resolve, reject) => process.stdout.write(packet, err => err ? reject(err) : resolve()));
+      lastFrame = packet;
     }
-  } finally { drawing = false; }
+  }
+}
+
+async function confirmDemoFrame() {
+  const readInputs = () => {
+    const held = [...document.querySelectorAll('.ds-pad-key[aria-pressed="true"]')].map(key => key.dataset.padKey);
+    const scopes = [...document.querySelectorAll('.ds-stick-scope')].map(scope => scope.getAttribute('aria-label'));
+    const hud = document.querySelector('.ds-pad-readout')?.innerText.trim();
+    return {held, scopes, hud};
+  };
+  const {held, scopes, hud} = await evaluate(`(${readInputs})()`);
+  if (!held.includes('circle') || !held.includes('up') || !scopes[0]?.includes('X -71%，Y -71%') ||
+      !scopes[1]?.includes('X 71%，Y 71%') || !hud?.includes('○')) {
+    throw Error('Expected two buttons and independent stick positions. ' + JSON.stringify({held, scopes, hud}));
+  }
+  await draw();
+  const description = [...held, ...scopes, hud].join(' · ');
+  console.error('DS5 self-test frame:', description);
+  await fs.writeFile(path.join(process.env.DS5_CAPTURE_DIR, '.input-ready'), description);
 }
 
 async function input(line) {
@@ -179,12 +235,14 @@ async function input(line) {
   if (Object.hasOwn(keys, line)) {
     const [key, keyCode] = keys[line], code = line === 'SPACE' ? 'Space' : key;
     for (const type of ['keyDown', 'keyUp']) {
-      await request('Input.dispatchKeyEvent', {type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode});
+      const text = type==='keyDown' && line==='ENTER' ? '\r' : type==='keyDown' && line==='SPACE' ? ' ' : undefined;
+      await request('Input.dispatchKeyEvent', {type, key, code, text, unmodifiedText:text, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode});
     }
   } else {
     const click = /^X(\d+),(\d+)$/.exec(line);
     const press = /^PAD (\w+) ([01])$/.exec(line);
     const axis = /^AXIS (LX|LY|RX|RY|L2|R2) (-?\d{1,3})$/.exec(line);
+    const stick = /^STICK ([LR]) (-?\d{1,3}) (-?\d{1,3})$/.exec(line);
     if (click && Number(click[1]) < WIDTH && Number(click[2]) < HEIGHT) {
       for (const type of ['mousePressed', 'mouseReleased']) {
         await request('Input.dispatchMouseEvent', {type, x: Number(click[1]), y: Number(click[2]), button: 'left', clickCount: 1});
@@ -192,12 +250,22 @@ async function input(line) {
     } else if (press && padIds.has(press[1])) {
       const detail = JSON.stringify({id: press[1], down: press[2] === '1'});
       await evaluate("document.dispatchEvent(new CustomEvent('ds-preview-pad',{detail:" + detail + '}))');
-    } else if (axis) {
-      const target = JSON.stringify('[data-pad-axis="' + axis[1] + '"]'), value = Number(axis[2]);
-      await evaluate('(()=>{const e=document.querySelector(' + target + ');if(e){e.value=' + value +
-        ";e.dispatchEvent(new Event('input',{bubbles:true}))}})()");
+    } else if (stick || axis) {
+      const values = stick ? [[stick[1] + 'X', Number(stick[2])], [stick[1] + 'Y', Number(stick[3])]]
+                           : [[axis[1], Number(axis[2])]];
+      // Apply a whole stick in one browser task before capturing its new position.
+      const applyAxes = entries => {
+        for (const [id, value] of entries) {
+          const range = document.querySelector(`[data-pad-axis="${id}"]`);
+          if (!range || Number(range.value) === value) continue;
+          range.value = value;
+          range.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+      };
+      await evaluate(`(${applyAxes})(${JSON.stringify(values)})`);
     } else return;
   }
+  if (line === 'PAD circle 1' && process.env.DS5_CAPTURE_DIR) await confirmDemoFrame();
   // Commit promptly, then sample the final frame after drawer animation.
   draw().catch(fail);
   clearTimeout(settleTimer);
@@ -207,6 +275,7 @@ async function input(line) {
 async function close(failed = false) {
   if (stopping) return;
   stopping = true;
+  feedback.close();
   clearTimeout(settleTimer);
   if (browser) {
     if (browser.exitCode === null && !browser.signalCode) browser.kill('SIGTERM');

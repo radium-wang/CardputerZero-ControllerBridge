@@ -55,6 +55,11 @@ fi
 clang++ -std=c++17 -O2 -Wall -Wextra -dynamiclib -undefined dynamic_lookup -I"$sdl_include" \
     "$base/display.cpp" -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o "$work/live-preview.dylib"
 
+# Public macOS controller haptics run in an isolated helper with a bounded output lifetime.
+DS5_FEEDBACK="$work/feedback"
+clang -fobjc-arc -O2 -Wall -Wextra "$base/feedback.m" -framework Foundation -framework GameController -framework CoreHaptics -o "$DS5_FEEDBACK"
+export DS5_FEEDBACK
+
 if [ "$#" -eq 2 ]; then
     mkdir -p "$2" "$work/captures"
     DS5_CAPTURE_DIR="$work/captures"
@@ -62,12 +67,12 @@ if [ "$#" -eq 2 ]; then
 fi
 "$app/Contents/MacOS/cardputer-emu" "$work/live-preview.dylib"
 if [ "$#" -eq 2 ]; then
-    for name in selftest pages edge joycon pro; do
+    for name in selftest pages edge joycon pro models feedback; do
         if [ ! -s "$work/captures/$name.png" ]; then
             echo "The emulator exited before $name.png was ready." >&2
             exit 1
         fi
     done
     mv "$work"/captures/*.png "$2/"
-    echo "Saved five simulator captures in $2"
+    echo "Saved six simulator captures and the four-model LCD overview in $2"
 fi

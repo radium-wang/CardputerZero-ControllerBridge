@@ -50,6 +50,14 @@ constexpr PadKey padKeys[] = {
     {SDLK_v, "L3"},    {SDLK_b, "R3"},     {SDLK_5, "create"}, {SDLK_6, "options"},
     {SDLK_7, "ps"},    {SDLK_8, "touch"},  {SDLK_9, "mute"}};
 
+struct StickKeys {
+    char stick;
+    std::array<SDL_Keycode, 4> keys; // up, down, left, right
+    std::array<bool, 4> held{};
+};
+StickKeys sticks[] = {{'L', {SDLK_t, SDLK_g, SDLK_r, SDLK_y}},
+                      {'R', {SDLK_u, SDLK_n, SDLK_h, SDLK_j}}};
+
 void quit() {
     SDL_Event event{};
     event.type = SDL_QUIT;
@@ -85,6 +93,27 @@ void send(const char *line) {
     const size_t n = std::strlen(line);
     if (write(commands, line, n) != static_cast<ssize_t>(n))
         fail("renderer input pipe closed");
+}
+bool updateStick(SDL_Keycode key, bool down) {
+    for (auto &stick : sticks) {
+        for (size_t i = 0; i < stick.keys.size(); ++i) {
+            if (key != stick.keys[i])
+                continue;
+            if (stick.held[i] == down)
+                return true;
+            stick.held[i] = down;
+            int x = int(stick.held[3]) - int(stick.held[2]);
+            int y = int(stick.held[1]) - int(stick.held[0]);
+            // Integer coordinates on the same unit circle at 45° and 90°.
+            int magnitude = x && y ? 71 : 100;
+            char line[32];
+            std::snprintf(line, sizeof line, "STICK %c %d %d\n", stick.stick, x * magnitude,
+                          y * magnitude);
+            send(line);
+            return true;
+        }
+    }
+    return false;
 }
 void startRenderer() {
     const char *node = getenv("DS5_NODE"), *script = getenv("DS5_RENDERER"),
@@ -168,15 +197,20 @@ void pushShellKey(int skinX, int skinY, bool down) {
     event.button.y = skinY * h / 840;
     SDL_PushEvent(&event);
 }
-bool capture(const std::string &path) {
-    // Read only the official SDL window's renderer, never the desktop.
-    SDL_Renderer *r = SDL_GetRenderer(SDL_GetWindowFromID(1));
-    int w = 0, h = 0;
-    if (!r || SDL_GetRendererOutputSize(r, &w, &h) < 0 || w <= 0 || h <= 0)
-        return false;
-    std::vector<unsigned char> rgba(static_cast<size_t>(w) * h * 4);
-    if (SDL_RenderReadPixels(r, nullptr, SDL_PIXELFORMAT_RGBA32, rgba.data(), w * 4) != 0)
-        return false;
+void demoInputs(bool down) {
+    // The native SDL queue can hold several keyboard keys plus one clicked skin key.
+    for (SDL_Keycode key : {SDLK_t, SDLK_r, SDLK_n, SDLK_j, SDLK_1}) {
+        SDL_Event event{};
+        event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+        event.key.windowID = SDL_GetWindowID(SDL_GetWindowFromID(1));
+        event.key.keysym.sym = key;
+        event.key.keysym.scancode = SDL_GetScancodeFromKey(key);
+        event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+        SDL_PushEvent(&event);
+    }
+    pushShellKey(307, 676, down); // S, the simulated circle button
+}
+bool writePNG(const std::string &path, std::vector<unsigned char> &rgba, int w, int h) {
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(
         nullptr, reinterpret_cast<const UInt8 *>(path.data()), path.size(), false);
     CGColorSpaceRef color = CGColorSpaceCreateDeviceRGB();
@@ -201,19 +235,56 @@ bool capture(const std::string &path) {
         CFRelease(url);
     return ok;
 }
+bool capture(const char *name, int tile) {
+    // Read only the official SDL window's renderer, never the desktop.
+    SDL_Renderer *r = SDL_GetRenderer(SDL_GetWindowFromID(1));
+    int w = 0, h = 0;
+    if (!r || SDL_GetRendererOutputSize(r, &w, &h) < 0 || w <= 0 || h <= 0)
+        return false;
+    std::vector<unsigned char> rgba(static_cast<size_t>(w) * h * 4);
+    if (SDL_RenderReadPixels(r, nullptr, SDL_PIXELFORMAT_RGBA32, rgba.data(), w * 4) != 0)
+        return false;
+    const std::string dir = getenv("DS5_CAPTURE_DIR");
+    if (!writePNG(dir + "/" + name, rgba, w, h))
+        return false;
+    if (tile < 0)
+        return true;
+
+    // Crop the actual LCD from each native window frame at its current DPI.
+    // These skin coordinates match the LCD destination rectangle in the official emulator.
+    const int x = w * 323 / 1280, y = h * 60 / 840;
+    const int lcdW = w * 962 / 1280 - x, lcdH = h * 399 / 840 - y;
+    const int gap = 10 * w / 1280;
+    const int sheetW = lcdW * 2 + gap, sheetH = lcdH * 2 + gap;
+    static std::vector<unsigned char> sheet;
+    const size_t size = static_cast<size_t>(sheetW) * sheetH * 4;
+    if (tile == 0)
+        sheet.assign(size, 40);
+    if (sheet.size() != size)
+        return false;
+    const int destX = tile % 2 * (lcdW + gap), destY = tile / 2 * (lcdH + gap);
+    for (int row = 0; row < lcdH; ++row) {
+        const auto *src = rgba.data() + ((y + row) * w + x) * 4;
+        auto *dest = sheet.data() + ((destY + row) * sheetW + destX) * 4;
+        std::memcpy(dest, src, lcdW * 4);
+    }
+    return tile != 3 || writePNG(dir + "/models.png", sheet, sheetW, sheetH);
+}
 void captureDemo(lv_timer_t *) {
-    // Every press, including profile selection, goes through the skin's hit testing.
+    // Input follows the same SDL keyboard and skin callbacks used during interaction.
     struct CaptureStep {
         SDL_Keycode expected;
         const char *name;
-        int nextX, nextY;
+        int nextX, nextY, tile;
     };
     static constexpr CaptureStep sequence[] = {
-        {SDLK_a, "selftest.png", 531, 774}, // X: open the drawer
-        {SDLK_x, "pages.png", 87, 385},     // Esc: close it
-        {SDLK_ESCAPE, nullptr, 643, 774},   // C: next model
-        {SDLK_c, "edge.png", 643, 774},     {SDLK_c, "joycon.png", 643, 774},
-        {SDLK_c, "pro.png", 0, 0}};
+        {SDLK_s, "selftest.png", 531, 774, 0}, // X: open the drawer
+        {SDLK_x, "pages.png", 87, 385, -1},    // Esc: close it
+        {SDLK_ESCAPE, nullptr, 643, 774, -1},  // C: next model
+        {SDLK_c, "edge.png", 643, 774, 1},      {SDLK_c, "joycon.png", 643, 774, 2},
+        {SDLK_c, "pro.png", 1201, 385, 3},  // NEXT / Tab opens feedback
+        {SDLK_TAB, nullptr, 1201, 676, -1}, // Enter previews the selected handle
+        {SDLK_RETURN, "feedback.png", 0, 0, -1}};
     static int step = -1;
     static Uint32 deadline = 0, start = SDL_GetTicks();
     static unsigned atInput = 0;
@@ -226,19 +297,26 @@ void captureDemo(lv_timer_t *) {
     if (!frameCount || now < deadline)
         return;
     if (step < 0) {
-        pushShellKey(195, 676, true); // Hold A for the DualSense cross button.
+        demoInputs(true);
     } else {
         const auto &action = sequence[step];
         if (lastKeyDown != action.expected || frameCount <= atInput)
             return;
-        if (action.name && !capture(std::string(getenv("DS5_CAPTURE_DIR")) + "/" + action.name))
+        if (step == 0) {
+            // The renderer writes this after confirming the held buttons, both scope labels,
+            // and the current HUD input, then sending that exact frame to this canvas.
+            const std::string ready = std::string(getenv("DS5_CAPTURE_DIR")) + "/.input-ready";
+            if (access(ready.c_str(), F_OK) != 0)
+                return;
+        }
+        if (action.name && !capture(action.name, action.tile))
             fail("Could not capture the simulator window");
         if (!action.nextX) {
             quit();
             return;
         }
         if (step == 0)
-            pushShellKey(195, 676, false);
+            demoInputs(false);
         pushShellKey(action.nextX, action.nextY, true);
         pushShellKey(action.nextX, action.nextY, false);
     }
@@ -256,6 +334,8 @@ extern "C" void lv_sdl_keyboard_handler(SDL_Event *event) {
     const auto key = event->key.keysym.sym;
     if (down)
         lastKeyDown = key;
+    if (updateStick(key, down))
+        return;
     for (const auto &pad : padKeys) {
         if (key != pad.key)
             continue;
@@ -311,6 +391,8 @@ extern "C" void ui_init() {
         stopRenderer();
         received = 0;
         frameCount = 0;
+        for (auto &stick : sticks)
+            stick.held.fill(false);
         pixels.fill(0);
         lv_obj_invalidate(screen);
         startRenderer();
