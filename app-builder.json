@@ -1,7 +1,7 @@
 {
   "package_name": "cardputerzero-ds5bridge",
   "version": "0.1.0-1",
-  "app_name": "DualSense Bridge",
+  "app_name": "Controller Bridge",
   "bin_name": "ds5bridge",
   "description": "Bluetooth DualSense to USB bridge for Cardputer Zero",
   "store": {
@@ -24,7 +24,7 @@
     },
     "locales": {
       "zh-CN": {
-        "title": "DualSense 桥接器",
+        "title": "手柄桥接器",
         "summary": "用 Cardputer Zero 把蓝牙 DualSense 手柄接入 USB 主机。"
       }
     }

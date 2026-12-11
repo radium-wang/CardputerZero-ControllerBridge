@@ -116,7 +116,7 @@ menu() {
     while true; do
         cat <<'EOF'
 
-DualSense Bridge
+Controller Bridge
 1  Status       2  Pair controller
 3  Start        4  Stop
 5  Logs         Q  Back

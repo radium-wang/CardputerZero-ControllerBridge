@@ -1,4 +1,4 @@
-# CardputerZero DS5Bridge
+# CardputerZero Controller Bridge
 
 用 Cardputer Zero 把一支蓝牙 DualSense 接到电脑。手柄通过蓝牙连接 Cardputer Zero，Cardputer Zero 通过 USB-C2 向电脑呈现有线 DualSense。接收器把按键、摇杆和触摸输入送到电脑，把兼容游戏的自适应扳机指令和触觉音频传回手柄。
 
@@ -6,18 +6,18 @@
 
 ## 安装、配对与启动
 
-1. **安装到 Cardputer Zero。** 登录有权限的 GitHub 账号，从私有预览发行下载 `cardputerzero-ds5bridge_0.1.0-1_arm64.deb` 并复制到设备。在设备上确认架构为 `arm64`，然后从安装包所在目录运行以下命令。[下载 v0.1.0-preview.1](https://github.com/radium-wang/CardputerZero-DS5Bridge/releases/tag/v0.1.0-preview.1)
+1. **安装到 Cardputer Zero。** 从预览发行下载 `cardputerzero-ds5bridge_0.1.0-1_arm64.deb` 并复制到设备。在设备上确认架构为 `arm64`，然后从安装包所在目录运行以下命令。[下载 v0.1.0-preview.1](https://github.com/radium-wang/CardputerZero-ControllerBridge/releases/tag/v0.1.0-preview.1)
 
    ```sh
    dpkg --print-architecture
    sudo apt install ./cardputerzero-ds5bridge_0.1.0-1_arm64.deb
    ```
 
-2. **配对手柄。** 从 APPLaunch 打开 **DualSense Bridge**，输入 `2` 并按 Enter。拔掉手柄 USB 线并关机，长按 **PS + Create** 直到灯条闪烁。在 `bluetoothctl` 中扫描、配对并确认 `Connected: yes`。[蓝牙配对命令](#蓝牙配对命令) · [Sony 配对说明](https://www.playstation.com/zh-hans-cn/support/hardware/pair-dualsense-controller-bluetooth/)
+2. **配对手柄。** 从 APPLaunch 打开 **Controller Bridge**（`v0.1.0-preview.1` 安装包中显示为 **DualSense Bridge**），输入 `2` 并按 Enter。拔掉手柄 USB 线并关机，长按 **PS + Create** 直到灯条闪烁。在 `bluetoothctl` 中扫描、配对并确认 `Connected: yes`。[蓝牙配对命令](#蓝牙配对命令) · [Sony 配对说明](https://www.playstation.com/zh-hans-cn/support/hardware/pair-dualsense-controller-bluetooth/)
 
 3. **连接电脑。** 将机身左侧 **USB Switch** 拨到 **Slave**，用 USB 数据线把机身右侧的 **USB-C2** 接到电脑。此模式会断开板载 USB Hub 和有线网口。在设备本机或 Wi-Fi SSH 中运行 `ls /sys/class/udc`，确认有设备控制器。若目录为空或 ADB 正占用接口，请先准备 USB-C2。[准备 USB-C2](#准备-usb-c2) · [M5Stack 接口说明](https://docs.m5stack.com/zh_CN/compute/cardputerzero/usage)
 
-4. **启动接收器。** 回到菜单，输入 `3` 并按 Enter，按提示输入 sudo 密码。先在电脑上检查按键和摇杆，再用支持原生 DualSense 的游戏测试扳机和触觉。菜单中 `1` 查状态、`5` 查日志、`4` 停止桥接。`Q` 退出菜单，已启动的桥接会继续运行。[设备终端菜单截图](packaging/screenshots/menu-preview.png)
+4. **启动接收器。** 回到菜单，输入 `3` 并按 Enter，按提示输入 sudo 密码。先在电脑上检查按键和摇杆，再用支持原生 DualSense 的游戏测试扳机和触觉。菜单中 `1` 查状态、`5` 查日志、`4` 停止桥接。`Q` 退出菜单，已启动的桥接会继续运行。[预览版设备菜单截图](packaging/screenshots/menu-preview.png)
 
 ## 接收器界面预览
 
