@@ -41,7 +41,7 @@ void request_stop(int) {
 }
 
 void print_usage(std::ostream& output) {
-    output << "Usage: ds5bridge [--hidraw PATH] [--alsa PCM] [--udc NAME]\n"
+    output << "Usage: controllerbridge [--hidraw PATH] [--alsa PCM] [--udc NAME]\n"
               "Connect one standard DualSense to Linux over Bluetooth first.\n"
               "Without overrides, the bridge selects the controller, UAC2 capture PCM, "
               "and USB device controller automatically.\n"
@@ -270,7 +270,7 @@ int run(const Options& options) {
     if (!notify_ready()) {
         return 1;
     }
-    std::cout << "DualSense bridge running. Press Ctrl-C to stop." << std::endl;
+    std::cout << "Controller Bridge running. Press Ctrl-C to stop." << std::endl;
 
     const bool success = relay_reports(bt, usb, audio_status);
     audio.request_stop();

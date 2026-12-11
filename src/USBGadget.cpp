@@ -23,7 +23,7 @@ const fs::path config = bridge / "configs/c.1";
 const fs::path language = bridge / "strings/0x409";
 const fs::path hid = bridge / "functions/hid.usb0";
 const fs::path audio = bridge / "functions/uac2.gs0";
-constexpr char lock_path[] = "/run/cardputerzero-ds5bridge.lock";
+constexpr char lock_path[] = "/run/cardputerzero-controllerbridge.lock";
 
 bool error(const char* action, const fs::path& path) {
     const int saved = errno;

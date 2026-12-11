@@ -1,11 +1,11 @@
 #!/bin/sh
 
-bridge=/usr/lib/cardputerzero-ds5bridge/ds5bridge
-unit=cardputerzero-ds5bridge.service
+bridge=/usr/lib/cardputerzero-controllerbridge/controllerbridge
+unit=cardputerzero-controllerbridge.service
 
 usage() {
     cat <<'EOF'
-Usage: cardputerzero-ds5bridge [start|stop|status|pair|logs|help]
+Usage: cardputerzero-controllerbridge [start|stop|status|pair|logs|help]
 
   start [bridge options]  Start the bridge with sudo
   stop                    Stop the bridge with sudo
@@ -53,7 +53,7 @@ start_bridge() {
     done
     if [ ! -e "$controller" ]; then
         printf '%s\n' 'No USB device controller. Check the Slave switch and enable peripheral mode.' \
-            'USB-C2 setup: /usr/share/doc/cardputerzero-ds5bridge/README.md' >&2
+            'USB-C2 setup: /usr/share/doc/cardputerzero-controllerbridge/README.md' >&2
         return 1
     fi
     printf 'Starting bridge. sudo may ask for your password.\n'

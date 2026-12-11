@@ -3,7 +3,7 @@
 # Only a user-started transient process can be active here.
 case "$1" in
     remove|upgrade|deconfigure)
-        unit=cardputerzero-ds5bridge.service
+        unit=cardputerzero-controllerbridge.service
         if [ -d /run/systemd/system ]; then
             state=$(/usr/bin/systemctl show --property=ActiveState --value "$unit" 2>/dev/null)
             case "$state" in

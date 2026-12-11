@@ -62,7 +62,7 @@ def add_member(output, name, contents, timestamp):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="compiled ds5bridge for ARM64 Linux")
+    parser.add_argument("binary", type=Path, help="compiled controllerbridge for ARM64 Linux")
     parser.add_argument("--output-dir", type=Path, default=PROJECT_DIR / "dist")
     args = parser.parse_args()
     try:
@@ -78,7 +78,7 @@ def main():
     version = manifest["version"]
     files = [
         (f"usr/bin/{package}", (PACKAGING_DIR / package).read_bytes(), 0o755),
-        (f"usr/lib/{package}/ds5bridge", args.binary.read_bytes(), 0o755),
+        (f"usr/lib/{package}/controllerbridge", args.binary.read_bytes(), 0o755),
         (f"usr/share/APPLaunch/applications/{package}.desktop",
          (PACKAGING_DIR / f"{package}.desktop").read_bytes(), 0o644),
         (f"usr/share/APPLaunch/share/images/{package}.png",

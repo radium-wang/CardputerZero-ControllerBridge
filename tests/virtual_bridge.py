@@ -25,7 +25,7 @@ import zlib
 
 UDC = Path("/sys/class/udc/usbip-vudc.0")
 VHCI = Path("/sys/devices/platform/vhci_hcd.0")
-SYNTH_NAME = "DS5Bridge virtual fixture"
+SYNTH_NAME = "Controller Bridge virtual fixture"
 FEATURE_SIZES = {5: 41, 9: 20, 0x20: 64, 0x22: 64, 0x81: 64}
 
 
@@ -278,7 +278,7 @@ def verify_audio(outputs, pcm):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", nargs="?", default="/usr/lib/cardputerzero-ds5bridge/ds5bridge")
+    parser.add_argument("binary", nargs="?", default="/usr/lib/cardputerzero-controllerbridge/controllerbridge")
     parser.add_argument("--usb-audio", action="store_true", help="require USB/IP isochronous sample delivery")
     args = parser.parse_args()
     if (UDC / "device/driver").resolve().name != "usbip-vudc" or not VHCI.is_dir():

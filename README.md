@@ -6,18 +6,18 @@
 
 ## 安装、配对与启动
 
-1. **安装到 Cardputer Zero。** 从预览发行下载 `cardputerzero-ds5bridge_0.1.0-1_arm64.deb` 并复制到设备。在设备上确认架构为 `arm64`，然后从安装包所在目录运行以下命令。[下载 v0.1.0-preview.1](https://github.com/radium-wang/CardputerZero-ControllerBridge/releases/tag/v0.1.0-preview.1)
+1. **安装到 Cardputer Zero。** 从预览发行下载 `cardputerzero-controllerbridge_0.1.0-2_arm64.deb` 并复制到设备。在设备上确认架构为 `arm64`，然后从安装包所在目录运行以下命令。[下载 v0.1.0-preview.2](https://github.com/radium-wang/CardputerZero-ControllerBridge/releases/tag/v0.1.0-preview.2)
 
    ```sh
    dpkg --print-architecture
-   sudo apt install ./cardputerzero-ds5bridge_0.1.0-1_arm64.deb
+   sudo apt install ./cardputerzero-controllerbridge_0.1.0-2_arm64.deb
    ```
 
-2. **配对手柄。** 从 APPLaunch 打开 **Controller Bridge**（`v0.1.0-preview.1` 安装包中显示为 **DualSense Bridge**），输入 `2` 并按 Enter。拔掉手柄 USB 线并关机，长按 **PS + Create** 直到灯条闪烁。在 `bluetoothctl` 中扫描、配对并确认 `Connected: yes`。[蓝牙配对命令](#蓝牙配对命令) · [Sony 配对说明](https://www.playstation.com/zh-hans-cn/support/hardware/pair-dualsense-controller-bluetooth/)
+2. **配对手柄。** 从 APPLaunch 打开 **Controller Bridge**，输入 `2` 并按 Enter。拔掉手柄 USB 线并关机，长按 **PS + Create** 直到灯条闪烁。在 `bluetoothctl` 中扫描、配对并确认 `Connected: yes`。[蓝牙配对命令](#蓝牙配对命令) · [Sony 配对说明](https://www.playstation.com/zh-hans-cn/support/hardware/pair-dualsense-controller-bluetooth/)
 
 3. **连接电脑。** 将机身左侧 **USB Switch** 拨到 **Slave**，用 USB 数据线把机身右侧的 **USB-C2** 接到电脑。此模式会断开板载 USB Hub 和有线网口。在设备本机或 Wi-Fi SSH 中运行 `ls /sys/class/udc`，确认有设备控制器。若目录为空或 ADB 正占用接口，请先准备 USB-C2。[准备 USB-C2](#准备-usb-c2) · [M5Stack 接口说明](https://docs.m5stack.com/zh_CN/compute/cardputerzero/usage)
 
-4. **启动接收器。** 回到菜单，输入 `3` 并按 Enter，按提示输入 sudo 密码。先在电脑上检查按键和摇杆，再用支持原生 DualSense 的游戏测试扳机和触觉。菜单中 `1` 查状态、`5` 查日志、`4` 停止桥接。`Q` 退出菜单，已启动的桥接会继续运行。[预览版设备菜单截图](packaging/screenshots/menu-preview.png)
+4. **启动接收器。** 回到菜单，输入 `3` 并按 Enter，按提示输入 sudo 密码。先在电脑上检查按键和摇杆，再用支持原生 DualSense 的游戏测试扳机和触觉。菜单中 `1` 查状态、`5` 查日志、`4` 停止桥接。`Q` 退出菜单，已启动的桥接会继续运行。[设备菜单截图](packaging/screenshots/menu-preview.png)
 
 ## 接收器界面预览
 
@@ -31,7 +31,7 @@
 
 ### 蓝牙配对命令
 
-菜单 `2` 和终端命令 `cardputerzero-ds5bridge pair` 都会打开 `bluetoothctl`。输入以下命令，把 `XX:XX:XX:XX:XX:XX` 换成扫描到的 DualSense 或 Wireless Controller 地址。
+菜单 `2` 和终端命令 `cardputerzero-controllerbridge pair` 都会打开 `bluetoothctl`。输入以下命令，把 `XX:XX:XX:XX:XX:XX` 换成扫描到的 DualSense 或 Wireless Controller 地址。
 
 ```text
 power on
@@ -61,13 +61,13 @@ cat /sys/class/udc/*/function
 ```sh
 sudo systemctl stop cardputer-adb-hotplug.service
 sudo systemctl stop adbd.service
-cardputerzero-ds5bridge start
+cardputerzero-controllerbridge start
 ```
 
 测试后停止接收器，并恢复刚才暂停的服务。旧镜像若没有 `cardputer-adb-hotplug.service`，跳过涉及该服务的命令。若占用者是其他 USB gadget，请通过相应应用释放接口。
 
 ```sh
-cardputerzero-ds5bridge stop
+cardputerzero-controllerbridge stop
 sudo systemctl start adbd.service
 sudo systemctl start cardputer-adb-hotplug.service
 ```
@@ -75,15 +75,15 @@ sudo systemctl start cardputer-adb-hotplug.service
 ### 终端控制与日志
 
 ```sh
-cardputerzero-ds5bridge start
-cardputerzero-ds5bridge status
-cardputerzero-ds5bridge logs
-cardputerzero-ds5bridge stop
+cardputerzero-controllerbridge start
+cardputerzero-controllerbridge status
+cardputerzero-controllerbridge logs
+cardputerzero-controllerbridge stop
 ```
 
-接收器自动选择手柄、ALSA PCM 和 USB 设备控制器。排查时可以给 `start` 传 `--hidraw PATH`、`--alsa PCM`、`--udc NAME`。停止菜单启动的进程后，也可用 `sudo /usr/lib/cardputerzero-ds5bridge/ds5bridge` 前台运行，按 Ctrl+C 停止。
+接收器自动选择手柄、ALSA PCM 和 USB 设备控制器。排查时可以给 `start` 传 `--hidraw PATH`、`--alsa PCM`、`--udc NAME`。停止菜单启动的进程后，也可用 `sudo /usr/lib/cardputerzero-controllerbridge/controllerbridge` 前台运行，按 Ctrl+C 停止。
 
-内核需支持 USB gadget、UAC2 和带有 `GADGET_HID_WRITE_GET_REPORT` 的 `f_hid`。若日志提示 `Cannot register USB feature reports`，请检查内核版本和 HID gadget 驱动。本节安装后也可离线查阅，路径为 `/usr/share/doc/cardputerzero-ds5bridge/README.md`。
+内核需支持 USB gadget、UAC2 和带有 `GADGET_HID_WRITE_GET_REPORT` 的 `f_hid`。若日志提示 `Cannot register USB feature reports`，请检查内核版本和 HID gadget 驱动。本节安装后也可离线查阅，路径为 `/usr/share/doc/cardputerzero-controllerbridge/README.md`。
 
 ## 开发与来源
 

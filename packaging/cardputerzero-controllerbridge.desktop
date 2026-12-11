@@ -2,7 +2,7 @@
 Type=Application
 Name=Controller Bridge
 Comment=Connect a Bluetooth DualSense to a USB host
-Exec=/usr/bin/cardputerzero-ds5bridge
-Icon=share/images/cardputerzero-ds5bridge.png
+Exec=/usr/bin/cardputerzero-controllerbridge
+Icon=share/images/cardputerzero-controllerbridge.png
 Terminal=true
 Sysplause=false
