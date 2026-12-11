@@ -4,6 +4,10 @@
 
 **目前是预览版。** 安装包针对 Raspberry Pi CM0 版 Cardputer Zero 的 Debian 13（Trixie）ARM64 系统。已在 ARM64 Linux 虚拟环境验证双向手柄报告，尚未在 Cardputer Zero、真实 DualSense 或目标电脑上联调。此版本面向标准 DualSense（`054c:0ce6`），暂不支持 DualSense Edge、手柄麦克风回传或 ESP32 版 Cardputer / Cardputer-Adv。
 
+## 在 Mac 上试用像素界面
+
+设计预览支持标准 DualSense、DualSense Edge、初代 Joy-Con 和 Switch Pro 四种按键图。自检页按左右切换模拟型号，Edge 按 Enter 翻面。连接兼容手柄后，浏览器可按识别出的型号显示输入，实际可读按键因系统与驱动而异。Apple Silicon Mac 可用带机身外壳的 CardputerZero 模拟器打开这一界面。ARM64 预览安装包的入口仍为终端菜单。[运行说明](design-previews/emulator/README.md) · [四款自检画面](design-previews/cardputerzero-simulator-models.png)
+
 ## 安装和连接
 
 1. 登录有访问权限的 GitHub 账号，从私有仓库的预览发行页下载 `cardputerzero-ds5bridge_0.1.0-1_arm64.deb`。核对设备上的 `dpkg --print-architecture` 返回 `arm64`。把 `.deb` 复制到设备，在文件所在目录执行安装命令。 [v0.1.0-preview.1](https://github.com/radium-wang/CardputerZero-DS5Bridge/releases/tag/v0.1.0-preview.1)

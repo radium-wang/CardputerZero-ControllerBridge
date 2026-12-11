@@ -1,0 +1,326 @@
+// macOS dynamic app for the official CardputerZero SDL2/LVGL emulator.
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
+#include <SDL2/SDL.h>
+#include <array>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <string>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+extern char **environ;
+// This is the small LVGL 9.5 C ABI exported by the pinned emulator.
+// Opaque declarations avoid building a second copy of LVGL in the plugin.
+struct lv_obj_t;
+struct lv_timer_t;
+extern "C" lv_obj_t *lv_screen_active();
+extern "C" lv_obj_t *lv_canvas_create(lv_obj_t *);
+extern "C" void lv_canvas_set_buffer(lv_obj_t *, void *, int32_t, int32_t, int);
+extern "C" void lv_obj_invalidate(lv_obj_t *);
+extern "C" lv_timer_t *lv_timer_create(void (*)(lv_timer_t *), uint32_t, void *);
+
+namespace {
+constexpr int width = 320, height = 170;
+constexpr unsigned bytes = width * height * 2;
+alignas(8) std::array<unsigned char, bytes> pixels{};
+std::array<unsigned char, bytes + 4> message{};
+size_t received = 0;
+lv_obj_t *screen = nullptr;
+int commands = -1, frames = -1;
+pid_t renderer = -1;
+unsigned frameCount = 0;
+SDL_Keycode lastKeyDown = SDLK_UNKNOWN;
+
+struct PadKey {
+    SDL_Keycode key;
+    const char *id;
+};
+constexpr PadKey padKeys[] = {
+    {SDLK_a, "cross"}, {SDLK_s, "circle"}, {SDLK_d, "square"}, {SDLK_e, "triangle"},
+    {SDLK_1, "up"},    {SDLK_2, "down"},   {SDLK_3, "left"},   {SDLK_4, "right"},
+    {SDLK_q, "L1"},    {SDLK_l, "L2"},     {SDLK_o, "R1"},     {SDLK_p, "R2"},
+    {SDLK_v, "L3"},    {SDLK_b, "R3"},     {SDLK_5, "create"}, {SDLK_6, "options"},
+    {SDLK_7, "ps"},    {SDLK_8, "touch"},  {SDLK_9, "mute"}};
+
+void quit() {
+    SDL_Event event{};
+    event.type = SDL_QUIT;
+    SDL_PushEvent(&event);
+}
+[[noreturn]] void fail(const char *message) {
+    std::fprintf(stderr, "[DS5] %s\n", message);
+    std::exit(EXIT_FAILURE);
+}
+void stopRenderer() {
+    if (commands >= 0) {
+        close(commands);
+        commands = -1;
+    }
+    if (frames >= 0) {
+        close(frames);
+        frames = -1;
+    }
+    if (renderer > 0) {
+        // The child receives stdin EOF, closes its own Chrome process and exits.
+        for (int i = 0; i < 50 && waitpid(renderer, nullptr, WNOHANG) == 0; i++)
+            usleep(20000);
+        if (waitpid(renderer, nullptr, WNOHANG) == 0) {
+            kill(renderer, SIGTERM);
+            waitpid(renderer, nullptr, 0);
+        }
+        renderer = -1;
+    }
+}
+void send(const char *line) {
+    if (commands < 0)
+        return;
+    const size_t n = std::strlen(line);
+    if (write(commands, line, n) != static_cast<ssize_t>(n))
+        fail("renderer input pipe closed");
+}
+void startRenderer() {
+    const char *node = getenv("DS5_NODE"), *script = getenv("DS5_RENDERER"),
+               *page = getenv("DS5_PROTOTYPE");
+    if (!node || !script || !page) {
+        fail("Use the companion Run.command launcher");
+    }
+    int input[2], output[2];
+    if (pipe(input) < 0) {
+        fail(std::strerror(errno));
+    }
+    if (pipe(output) < 0) {
+        close(input[0]);
+        close(input[1]);
+        fail(std::strerror(errno));
+    }
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, input[0], STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO);
+    for (int fd : {input[0], input[1], output[0], output[1]})
+        posix_spawn_file_actions_addclose(&actions, fd);
+    char *argv[] = {const_cast<char *>(node), const_cast<char *>(script), const_cast<char *>(page),
+                    nullptr};
+    int result = posix_spawn(&renderer, node, &actions, nullptr, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(input[0]);
+    close(output[1]);
+    if (result != 0) {
+        close(input[1]);
+        close(output[0]);
+        fail(std::strerror(result));
+    }
+    commands = input[1];
+    frames = output[0];
+    fcntl(commands, F_SETNOSIGPIPE, 1);
+    fcntl(frames, F_SETFL, fcntl(frames, F_GETFL) | O_NONBLOCK);
+}
+void readFrames(lv_timer_t *) {
+    while (frames >= 0) {
+        ssize_t n = read(frames, message.data() + received, message.size() - received);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK)
+                fail(std::strerror(errno));
+            return;
+        }
+        if (n == 0) {
+            close(frames);
+            frames = -1;
+            fail("renderer ended");
+        }
+        received += static_cast<size_t>(n);
+        if (received >= 4) {
+            uint32_t payload = 0;
+            std::memcpy(&payload, message.data(), 4);
+            if (payload != bytes) {
+                fail("Unexpected LCD frame dimensions");
+            }
+        }
+        if (received == message.size()) {
+            std::memcpy(pixels.data(), message.data() + 4, bytes);
+            received = 0;
+            ++frameCount;
+            lv_obj_invalidate(screen);
+        }
+    }
+}
+void pushShellKey(int skinX, int skinY, bool down) {
+    SDL_Window *window = SDL_GetWindowFromID(1);
+    int w, h;
+    SDL_GetWindowSize(window, &w, &h);
+    SDL_Event event{};
+    event.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+    event.button.windowID = SDL_GetWindowID(window);
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+    // Native skin hit rectangles have a fixed 1280 × 840 coordinate space.
+    event.button.x = skinX * w / 1280;
+    event.button.y = skinY * h / 840;
+    SDL_PushEvent(&event);
+}
+bool capture(const std::string &path) {
+    // Read only the official SDL window's renderer, never the desktop.
+    SDL_Renderer *r = SDL_GetRenderer(SDL_GetWindowFromID(1));
+    int w = 0, h = 0;
+    if (!r || SDL_GetRendererOutputSize(r, &w, &h) < 0 || w <= 0 || h <= 0)
+        return false;
+    std::vector<unsigned char> rgba(static_cast<size_t>(w) * h * 4);
+    if (SDL_RenderReadPixels(r, nullptr, SDL_PIXELFORMAT_RGBA32, rgba.data(), w * 4) != 0)
+        return false;
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        nullptr, reinterpret_cast<const UInt8 *>(path.data()), path.size(), false);
+    CGColorSpaceRef color = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx =
+        CGBitmapContextCreate(rgba.data(), w, h, 8, w * 4, color, kCGImageAlphaNoneSkipLast);
+    CGImageRef image = ctx ? CGBitmapContextCreateImage(ctx) : nullptr;
+    CGImageDestinationRef dest =
+        url ? CGImageDestinationCreateWithURL(url, CFSTR("public.png"), 1, nullptr) : nullptr;
+    bool ok = false;
+    if (dest && image) {
+        CGImageDestinationAddImage(dest, image, nullptr);
+        ok = CGImageDestinationFinalize(dest);
+    }
+    if (dest)
+        CFRelease(dest);
+    if (image)
+        CGImageRelease(image);
+    if (ctx)
+        CGContextRelease(ctx);
+    CGColorSpaceRelease(color);
+    if (url)
+        CFRelease(url);
+    return ok;
+}
+void captureDemo(lv_timer_t *) {
+    // Every press, including profile selection, goes through the skin's hit testing.
+    struct CaptureStep {
+        SDL_Keycode expected;
+        const char *name;
+        int nextX, nextY;
+    };
+    static constexpr CaptureStep sequence[] = {
+        {SDLK_a, "selftest.png", 531, 774}, // X: open the drawer
+        {SDLK_x, "pages.png", 87, 385},     // Esc: close it
+        {SDLK_ESCAPE, nullptr, 643, 774},   // C: next model
+        {SDLK_c, "edge.png", 643, 774},     {SDLK_c, "joycon.png", 643, 774},
+        {SDLK_c, "pro.png", 0, 0}};
+    static int step = -1;
+    static Uint32 deadline = 0, start = SDL_GetTicks();
+    static unsigned atInput = 0;
+    const Uint32 now = SDL_GetTicks();
+    if (now - start > 30000) {
+        std::fprintf(stderr, "[DS5] Capture step %d, last key %s, %u LCD frames\n", step,
+                     SDL_GetKeyName(lastKeyDown), frameCount);
+        fail("Screenshot run timed out");
+    }
+    if (!frameCount || now < deadline)
+        return;
+    if (step < 0) {
+        pushShellKey(195, 676, true); // Hold A for the DualSense cross button.
+    } else {
+        const auto &action = sequence[step];
+        if (lastKeyDown != action.expected || frameCount <= atInput)
+            return;
+        if (action.name && !capture(std::string(getenv("DS5_CAPTURE_DIR")) + "/" + action.name))
+            fail("Could not capture the simulator window");
+        if (!action.nextX) {
+            quit();
+            return;
+        }
+        if (step == 0)
+            pushShellKey(195, 676, false);
+        pushShellKey(action.nextX, action.nextY, true);
+        pushShellKey(action.nextX, action.nextY, false);
+    }
+    atInput = frameCount;
+    deadline = now + 600;
+    ++step;
+}
+} // namespace
+
+extern "C" void *lv_sdl_keyboard_create() { return nullptr; }
+extern "C" void lv_sdl_keyboard_handler(SDL_Event *event) {
+    if (event->type != SDL_KEYDOWN && event->type != SDL_KEYUP)
+        return;
+    const bool down = event->type == SDL_KEYDOWN;
+    const auto key = event->key.keysym.sym;
+    if (down)
+        lastKeyDown = key;
+    for (const auto &pad : padKeys) {
+        if (key != pad.key)
+            continue;
+        if (!event->key.repeat) {
+            char line[40];
+            std::snprintf(line, sizeof line, "PAD %s %d\n", pad.id, down ? 1 : 0);
+            send(line);
+        }
+        return;
+    }
+    if (!down)
+        return;
+    switch (key) {
+    case SDLK_UP:
+    case SDLK_f:
+        send("UP\n");
+        break;
+    case SDLK_DOWN:
+    case SDLK_x:
+        send("DOWN\n");
+        break;
+    case SDLK_LEFT:
+    case SDLK_z:
+        send("LEFT\n");
+        break;
+    case SDLK_RIGHT:
+    case SDLK_c:
+        send("RIGHT\n");
+        break;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        if (!event->key.repeat)
+            send("ENTER\n");
+        break;
+    case SDLK_ESCAPE:
+        if (!event->key.repeat)
+            send("ESC\n");
+        break;
+    case SDLK_TAB:
+        if (!event->key.repeat)
+            send("TAB\n");
+        break;
+    case SDLK_SPACE:
+        if (!event->key.repeat)
+            send("SPACE\n");
+        break;
+    }
+}
+extern "C" void ui_init() {
+    if (screen) {
+        // When the simulator's power switch requests a reset, start the
+        // prototype again. Existing LVGL timers still drive this canvas.
+        stopRenderer();
+        received = 0;
+        frameCount = 0;
+        pixels.fill(0);
+        lv_obj_invalidate(screen);
+        startRenderer();
+        return;
+    }
+    screen = lv_canvas_create(lv_screen_active());
+    lv_canvas_set_buffer(screen, pixels.data(), width, height, 0x12); // LV_COLOR_FORMAT_RGB565
+    std::atexit(stopRenderer);
+    startRenderer();
+    lv_timer_create(readFrames, 16, nullptr);
+    if (getenv("DS5_CAPTURE_DIR"))
+        lv_timer_create(captureDemo, 50, nullptr);
+}
