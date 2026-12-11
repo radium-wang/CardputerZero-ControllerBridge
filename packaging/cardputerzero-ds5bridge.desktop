@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=DualSense Bridge
+Comment=Connect a Bluetooth DualSense to a USB host
+Exec=/usr/bin/cardputerzero-ds5bridge
+Icon=share/images/cardputerzero-ds5bridge.png
+Terminal=true
+Sysplause=false

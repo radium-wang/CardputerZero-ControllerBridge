@@ -1,7 +1,3 @@
-//
-// Created by awalol on 2026/3/30.
-//
-
 #include "USBHID.h"
 
 #include <algorithm>
@@ -9,53 +5,69 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
-#include <ostream>
-#include <unistd.h>
 #include <sys/ioctl.h>
+#include <unistd.h>
+#if __has_include(<linux/usb/g_hid.h>)
 #include <linux/usb/g_hid.h>
+#endif
 
-int USBHID::init() {
-    fd = open("/dev/hidg0",O_RDWR | O_NONBLOCK);
-    if(fd < 0) {
-        std::cerr << "Failed to open Gadget HID device: " << strerror(errno) << std::endl;
-        fd = -1;
-        return -1;
-    }
-    std::cout << "Gadget HID device opened" << std::endl;
-    
-    return 0;
+#ifndef GADGET_HID_WRITE_GET_REPORT
+// Linux UAPI linux/usb/g_hid.h. Older build sysroots omit this ABI even
+// when the target's running f_hid driver supports cached feature reports.
+struct usb_hidg_report {
+    uint8_t report_id;
+    uint8_t userspace_req;
+    uint16_t length;
+    uint8_t data[64];
+    uint8_t padding[4];
+};
+#define GADGET_HID_WRITE_GET_REPORT _IOW('g', 0x42, struct usb_hidg_report)
+#endif
+static_assert(sizeof(usb_hidg_report) == 72);
+
+USBHID::~USBHID() {
+    if (fd >= 0) close(fd);
 }
 
-ssize_t USBHID::send(uint8_t* data, size_t size) const {
-    if (fd < 0) {
-        return 0;
-    }
-    const ssize_t ret = write(fd, data, size);
-    if (ret < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-        std::cerr << "USB send failed: " << strerror(errno) << std::endl;
-    }
-    return ret;
+int USBHID::init(const std::string& path) {
+    if (fd >= 0) close(fd);
+    fd = open(path.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+        std::cerr << "Cannot open gadget HID endpoint " << path << ": " << std::strerror(errno) << '\n';
+    return fd < 0 ? -1 : 0;
 }
 
-std::vector<std::uint8_t> USBHID::recv() const {
-    std::vector<std::uint8_t> data(128);
-    const long ret = read(fd,data.data(), data.size());
-    if (ret < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-        std::cerr << "USB recv failed: " << strerror(errno) << std::endl;
-    }
-    data.resize(std::ranges::max(0, (int)ret));
+ssize_t USBHID::send(const uint8_t* data, size_t size) const {
+    ssize_t result;
+    do {
+        result = write(fd, data, size);
+    } while (result < 0 && errno == EINTR);
+    return result;
+}
+
+std::vector<uint8_t> USBHID::recv() const {
+    std::vector<uint8_t> data(64);
+    ssize_t size;
+    do {
+        size = read(fd, data.data(), data.size());
+    } while (size < 0 && errno == EINTR);
+    if (size <= 0) return {};
+    data.resize(static_cast<size_t>(size));
     return data;
 }
 
-ssize_t USBHID::set_get_report(uint8_t reportId, const std::vector<uint8_t> &data) const {
+ssize_t USBHID::set_get_report(uint8_t report_id, const std::vector<uint8_t>& data) const {
     usb_hidg_report report{};
-    report.report_id = reportId;
-    report.userspace_req = 0;
-    report.length = data.size();
-    memcpy(report.data,data.data(),data.size());
-    const ssize_t ret = ioctl(fd, GADGET_HID_WRITE_GET_REPORT, &report);
-    if (ret < 0) {
-        perror("set_get_report");
+    if (data.empty() || data.size() > sizeof(report.data) || data.front() != report_id) {
+        errno = EINVAL;
+        return -1;
     }
-    return ret;
+    report.report_id = report_id;
+    report.length = static_cast<uint16_t>(data.size());
+    std::copy(data.begin(), data.end(), report.data);
+    int result;
+    do {
+        result = ioctl(fd, GADGET_HID_WRITE_GET_REPORT, &report);
+    } while (result < 0 && errno == EINTR);
+    return result;
 }

@@ -1,36 +1,41 @@
-//
-// Created by awalol on 2026/3/30.
-//
+#pragma once
 
-#ifndef DS5_DONGLE_LINUX_BTHID_H
-#define DS5_DONGLE_LINUX_BTHID_H
+#include "AudioFrames.h"
+
+#include <array>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <mutex>
+#include <span>
+#include <string>
 #include <vector>
-#include <sys/types.h>
-
-
-namespace std {
-    class stop_token;
-}
 
 class BTHID {
-private:
-    int fd = -1;
-    int reportSeqCounter = 0;
-    uint8_t packetCounter = 0;
 public:
-    int init();
+    using InputReport = std::array<std::uint8_t, 64>;
+
+    BTHID() = default;
+    ~BTHID();
+    BTHID(const BTHID&) = delete;
+    BTHID& operator=(const BTHID&) = delete;
+
+    bool init(const std::string& requested_path);
     int get_fd() const { return fd; }
-    ssize_t send(uint8_t* data, size_t size) const;
-    std::vector<std::uint8_t> recv() const;
-    void setStateData(uint8_t* data, size_t size);
-    ssize_t sendHaptics(const uint8_t* data);
-    ssize_t sendSpeaker(const uint8_t* data);
-    ssize_t sendCombine(const uint8_t* haptics,const uint8_t* speaker);
-    ssize_t send_feature_report(uint8_t* data,size_t size) const;
-    std::vector<std::uint8_t> get_feature_report(uint8_t reportId, size_t maxLength) const;
+
+    // 1 for a new full report, 0 for an unused report, or negative errno.
+    int receive(InputReport& report);
+    int send_state(std::span<const std::uint8_t> data);
+    int send_audio(const ds5_audio::HapticsFrame& haptics, const ds5_audio::SpeakerFrame& speaker);
+    int send_feature_report(std::span<std::uint8_t> report) const;
+    std::vector<std::uint8_t> get_feature_report(std::uint8_t report_id,
+                                                 std::size_t length) const;
+
+private:
+    int send_output(std::span<std::uint8_t> report);
+    int fd = -1;
+    std::atomic<bool> headphones_connected{false};
+    std::mutex output_mutex;
+    std::uint8_t report_sequence = 0;
+    std::uint8_t audio_sequence = 0;
 };
-
-
-
-#endif //DS5_DONGLE_LINUX_BTHID_H

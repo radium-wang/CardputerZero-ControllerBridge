@@ -1,0 +1,15 @@
+#!/bin/sh
+
+# Only a user-started transient process can be active here.
+case "$1" in
+    remove|upgrade|deconfigure)
+        unit=cardputerzero-ds5bridge.service
+        if [ -d /run/systemd/system ]; then
+            state=$(/usr/bin/systemctl show --property=ActiveState --value "$unit" 2>/dev/null)
+            case "$state" in
+                active|activating|reloading|deactivating)
+                    /usr/bin/systemctl stop "$unit" || exit 1 ;;
+            esac
+        fi ;;
+esac
+exit 0

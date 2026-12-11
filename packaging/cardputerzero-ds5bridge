@@ -1,0 +1,148 @@
+#!/bin/sh
+
+bridge=/usr/lib/cardputerzero-ds5bridge/ds5bridge
+unit=cardputerzero-ds5bridge.service
+
+usage() {
+    cat <<'EOF'
+Usage: cardputerzero-ds5bridge [start|stop|status|pair|logs|help]
+
+  start [bridge options]  Start the bridge with sudo
+  stop                    Stop the bridge with sudo
+  status                  Show whether the bridge is running
+  pair                    Open Bluetooth controller pairing
+  logs                    Show recent bridge messages with sudo
+  help                    Show this message
+
+Run without a command from a terminal to open the menu.
+EOF
+}
+
+admin() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+        return
+    fi
+
+    sudo -- "$@"
+}
+
+bridge_state() {
+    systemctl --system show --property=ActiveState --value "$unit"
+}
+
+status_bridge() {
+    state=$(bridge_state) || return 1
+    case "$state" in
+        active|reloading)       printf '%s\n' 'Bridge running.' ;;
+        activating)             printf '%s\n' 'Bridge starting.' ;;
+        deactivating)           printf '%s\n' 'Bridge stopping.' ;;
+        failed)                 printf '%s\n' 'Bridge failed. Open Logs.' ;;
+        inactive|'')            printf '%s\n' 'Bridge stopped.' ;;
+        *)                      printf 'Bridge state: %s\n' "$state" ;;
+    esac
+}
+
+start_bridge() {
+    state=$(bridge_state) || return 1
+    case "$state" in
+        active|reloading|activating|deactivating) status_bridge; return ;;
+    esac
+    for controller in /sys/class/udc/*; do
+        [ -e "$controller" ] && break
+    done
+    if [ ! -e "$controller" ]; then
+        printf '%s\n' 'No USB device controller. Check the Slave switch and enable peripheral mode.' \
+            'USB-C2 setup: /usr/share/doc/cardputerzero-ds5bridge/README.md' >&2
+        return 1
+    fi
+    printf 'Starting bridge. sudo may ask for your password.\n'
+    if [ ! -d /sys/kernel/config/usb_gadget ]; then
+        admin /usr/sbin/modprobe libcomposite || return
+        if [ ! -d /sys/kernel/config/usb_gadget ]; then
+            printf '%s\n' 'USB gadget configfs is unavailable at /sys/kernel/config/usb_gadget.' >&2
+            return 1
+        fi
+    fi
+    if admin /usr/bin/systemd-run --unit="$unit" --collect --quiet \
+        --property=Type=notify --property=NotifyAccess=main \
+        --property=TimeoutStartSec=25s --property=TimeoutStopSec=15s -- "$bridge" "$@"; then
+        status_bridge
+    else
+        printf '%s\n' 'Bridge could not start. Open Logs for details.' >&2
+        return 1
+    fi
+}
+
+stop_bridge() {
+    state=$(bridge_state) || return 1
+    case "$state" in
+        inactive|failed|'') status_bridge; return ;;
+    esac
+    printf 'Stopping bridge. sudo may ask for your password.\n'
+    admin /usr/bin/systemctl --system stop "$unit" || return
+    status_bridge
+}
+
+pair_controller() {
+    if [ ! -t 0 ]; then
+        printf '%s\n' 'Open this command in an interactive terminal.' >&2
+        return 2
+    fi
+    cat <<'EOF'
+Hold PS + Create until the lights flash.
+At the bluetoothctl prompt, enter:
+  power on
+  agent on
+  default-agent
+  scan on
+  pair XX:XX:XX:XX:XX:XX
+  trust XX:XX:XX:XX:XX:XX
+  info XX:XX:XX:XX:XX:XX
+  scan off
+  quit
+Use the address shown for DualSense or Wireless Controller.
+If info does not show Connected: yes, run connect XX:XX:XX:XX:XX:XX before quit.
+For a previously paired controller, use connect instead of pair.
+EOF
+    /usr/bin/bluetoothctl
+}
+
+show_logs() {
+    admin /usr/bin/journalctl --no-pager --unit="$unit" -n 25
+}
+
+menu() {
+    while true; do
+        cat <<'EOF'
+
+DualSense Bridge
+1  Status       2  Pair controller
+3  Start        4  Stop
+5  Logs         Q  Back
+EOF
+        printf '> '
+        IFS= read -r choice || return 0
+        case "$choice" in
+            1) status_bridge ;;
+            2) pair_controller ;;
+            3) start_bridge ;;
+            4) stop_bridge ;;
+            5) show_logs ;;
+            q|Q) return 0 ;;
+            *) printf '%s\n' 'Enter 1-5 or Q.' ;;
+        esac
+    done
+}
+
+case "${1-}" in
+    '')
+        if [ -t 0 ] && [ -t 1 ]; then menu; else usage; fi ;;
+    start) shift; start_bridge "$@" ;;
+    stop) stop_bridge ;;
+    status) status_bridge ;;
+    pair) pair_controller ;;
+    logs) show_logs ;;
+    help|-h|--help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

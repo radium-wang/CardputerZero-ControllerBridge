@@ -1,56 +1,29 @@
-cmake_minimum_required(VERSION 3.10)
-project(ds5_dongle_linux)
+cmake_minimum_required(VERSION 3.16)
+project(cardputerzero_ds5bridge VERSION 0.1.0 LANGUAGES CXX)
 
-set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-#set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++")
-SET(EXECUTABLE_OUTPUT_PATH  ${PROJECT_SOURCE_DIR}/bin)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Core Dependency
-set(ALSA_LIBRARY /usr/lib/aarch64-linux-gnu/libasound.so)
-set(ALSA_INCLUDE_DIR /usr/include)
 find_package(ALSA REQUIRED)
 find_package(Threads REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
 
-# WDL
-add_library(wdl_resampler STATIC
-        libs/WDL/WDL/resample.cpp
+add_executable(ds5bridge
+    src/main.cpp
+    src/USBGadget.cpp
+    src/USBHID.cpp
+    src/BTHID.cpp
+    src/ALSARecord.cpp
 )
-target_include_directories(wdl_resampler PUBLIC
-        libs/WDL/WDL
-)
-target_compile_options(wdl_resampler PRIVATE -fsigned-char)
+target_compile_options(ds5bridge PRIVATE -fsigned-char -Wall -Wextra)
+target_link_libraries(ds5bridge PRIVATE ALSA::ALSA PkgConfig::OPUS Threads::Threads)
 
-add_executable(ds5_dongle_linux
-        src/USBGadget.cpp
-        src/USBGadget.h
-        src/main.cpp
-        src/ALSARecord.cpp
-        src/ALSARecord.h
-        src/USBHID.cpp
-        src/USBHID.h
-        src/BTHID.cpp
-        src/BTHID.h
-        src/Utils.cpp
-        src/Utils.h)
+install(TARGETS ds5bridge RUNTIME DESTINATION lib/cardputerzero-ds5bridge)
 
-target_compile_options(ds5_dongle_linux PRIVATE -fsigned-char)
-
-set(OPUS_FIXED_POINT ON)
-set(OPUS_DISABLE_INTRINSICS ON)
-
-add_subdirectory(libs/opus)
-
-target_link_libraries(ds5_dongle_linux PRIVATE
-        ALSA::ALSA
-        Threads::Threads
-        wdl_resampler
-        opus
-)
-
-#add_custom_command(TARGET ds5_dongle_linux POST_BUILD
-#        COMMAND /bin/scp ${PROJECT_SOURCE_DIR}/bin/ds5_dongle_linux root@192.168.6.142:/tmp
-##        COMMAND /bin/scp -P 2222 ${PROJECT_SOURCE_DIR}/bin/ds5_dongle_linux root@192.168.6.168:/tmp
-#        COMMENT "scp to server"
-#)
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(test_audio_frames tests/audio_frames.cpp)
+    add_test(NAME audio_frames COMMAND test_audio_frames)
+endif()

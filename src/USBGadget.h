@@ -2,23 +2,23 @@
 // Created by awalol on 2026/3/29.
 //
 
-#ifndef DS5_DONGLE_LINUX_MAIN_H
-#define DS5_DONGLE_LINUX_MAIN_H
+#pragma once
 
 #include <cstdint>
 #include <string>
-#include <vector>
 
 class USBGadget {
 public:
-    explicit USBGadget(const std::string& name = "composite_gadget");
-
-    bool create();
+    USBGadget() = default;
+    ~USBGadget();
+    USBGadget(const USBGadget&) = delete;
+    USBGadget& operator=(const USBGadget&) = delete;
+    bool create(const std::string& udc = {});
     void destroy();
-    bool exists() const;
+    const std::string& hid_device() const { return hid_path; }
 
 private:
-    const std::vector<uint8_t> desc_hid_report = {
+    static constexpr uint8_t desc_hid_report[] = {
         0x05, 0x01, // Usage Page (Generic Desktop Ctrls)
         0x09, 0x05, // Usage (Game Pad)
         0xA1, 0x01, // Collection (Application)
@@ -156,16 +156,8 @@ private:
         0xB1, 0x02, //   Feature (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position,Non-volatile)
         0xC0, // End Collection
     };
-    std::string gadget_root;
-    std::string udc_name;
-
-    static bool write_file(const std::string &path, const std::string &value);
-
-    bool make_dir(const std::string &path);
-
-    bool remove_dir(const std::string &path);
-
-    static std::string find_udc();
+    bool configure(const std::string& udc);
+    std::string hid_path;
+    int lock_fd = -1;
+    bool owns_gadget = false;
 };
-
-#endif // DS5_DONGLE_LINUX_MAIN_H

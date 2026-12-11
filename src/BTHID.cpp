@@ -1,194 +1,213 @@
-//
-// Created by awalol on 2026/3/30.
-//
-
+// Based on the Bluetooth bridge in awalol/DS5Dongle_linux.
 #include "BTHID.h"
 
 #include <algorithm>
-#include <chrono>
-#include <cstdint>
+#include <cerrno>
 #include <cstring>
-#include <fcntl.h>
+#include <filesystem>
 #include <iostream>
-#include <ostream>
-#include <queue>
-#include <unistd.h>
+
+#include <fcntl.h>
 #include <linux/hidraw.h>
+#include <linux/input.h>
 #include <sys/ioctl.h>
+#include <unistd.h>
 
-#include "Utils.h"
+namespace {
+constexpr std::uint16_t sony_vendor = 0x054c;
+constexpr std::uint16_t dualsense_product = 0x0ce6;
+constexpr std::uint16_t edge_product = 0x0df2;
+constexpr std::size_t bluetooth_input_size = 78;
+constexpr std::size_t usb_state_size = 47;
+constexpr std::size_t headphone_status_offset = 55;
 
-#define BUFFER_LENGTH           48
-
-uint32_t crc32_output(const uint8_t *data, std::size_t size) {
-    uint32_t crc = ~0xEADA2D49; // 0xA2 seed
-
-    while (size--) {
-        crc ^= *data++;
-        for (unsigned i = 0; i < 8; i++)
-            crc = ((crc >> 1) ^ (0xEDB88320 & -(crc & 1)));
+std::uint32_t report_crc(std::uint8_t header, std::span<const std::uint8_t> body) {
+    const auto update = [](std::uint32_t crc, std::uint8_t byte) {
+        crc ^= byte;
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+        return crc;
+    };
+    std::uint32_t crc = update(0xffffffffu, header);
+    for (const auto byte : body) {
+        crc = update(crc, byte);
     }
-
     return ~crc;
 }
 
-uint32_t crc32_feature(const uint8_t *data, std::size_t size) {
-    // https://github.com/rafaelvaloto/Dualsense-Multiplatform/blob/main/Source/Private/GCore/Utils/CR32.cpp
-    uint32_t crc = ~0x2060efc3; // 0x53 seed
+std::array<std::uint8_t, 4> checksum(std::uint8_t header,
+                                     std::span<const std::uint8_t> report) {
+    const auto crc = report_crc(header, report.first(report.size() - 4));
+    return {
+        static_cast<std::uint8_t>(crc),
+        static_cast<std::uint8_t>(crc >> 8),
+        static_cast<std::uint8_t>(crc >> 16),
+        static_cast<std::uint8_t>(crc >> 24)
+    };
+}
 
-    while (size--) {
-        crc ^= *data++;
-        for (unsigned i = 0; i < 8; i++)
-            crc = ((crc >> 1) ^ (0xEDB88320 & -(crc & 1)));
+int open_dualsense(const std::string& path, bool& found_edge) {
+    const int candidate = open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (candidate < 0) {
+        return -errno;
     }
 
-    return ~crc;
+    hidraw_devinfo info{};
+    int error = 0;
+    if (ioctl(candidate, HIDIOCGRAWINFO, &info) < 0) {
+        error = errno;
+    } else if (info.bustype != BUS_BLUETOOTH || info.vendor != sony_vendor ||
+               info.product != dualsense_product) {
+        if (info.bustype == BUS_BLUETOOTH && info.vendor == sony_vendor &&
+            info.product == edge_product) {
+            found_edge = true;
+        }
+        error = ENODEV;
+    }
+
+    if (error != 0) {
+        close(candidate);
+        return -error;
+    }
+    return candidate;
+}
+} // namespace
+
+BTHID::~BTHID() {
+    if (fd >= 0) {
+        close(fd);
+    }
 }
 
-inline void fill_output_report_checksum(uint8_t *data, size_t len) {
-    uint32_t crc = crc32_output(data, len - 4);
-    data[len - 4] = (crc >> 0) & 0xFF;
-    data[len - 3] = (crc >> 8) & 0xFF;
-    data[len - 2] = (crc >> 16) & 0xFF;
-    data[len - 1] = (crc >> 24) & 0xFF;
-}
+bool BTHID::init(const std::string& requested_path) {
+    bool found_edge = false;
+    std::string selected;
+    if (!requested_path.empty()) {
+        fd = open_dualsense(requested_path, found_edge);
+        if (fd < 0 && !found_edge) {
+            std::cerr << requested_path << " is not an accessible Bluetooth DualSense (054c:0ce6): "
+                      << std::strerror(-fd) << '\n';
+            return false;
+        }
+        selected = requested_path;
+    } else {
+        std::error_code error;
+        std::filesystem::directory_iterator device("/sys/class/hidraw", error);
+        const std::filesystem::directory_iterator end;
+        for (; !error && device != end; device.increment(error)) {
+            const auto path = (std::filesystem::path("/dev") / device->path().filename()).string();
+            const int candidate = open_dualsense(path, found_edge);
+            if (candidate < 0) {
+                continue;
+            }
+            if (fd >= 0) {
+                close(candidate);
+                std::cerr << "Multiple Bluetooth DualSense controllers found (" << selected
+                          << ", " << path << "). Select one with --hidraw PATH.\n";
+                return false;
+            }
+            fd = candidate;
+            selected = path;
+        }
+    }
 
-inline void fill_feature_report_checksum(uint8_t *data, const size_t len) {
-    uint32_t crc = crc32_feature(data,len - 4);
-    data[len - 4] = (crc >> 0) & 0xFF;
-    data[len - 3] = (crc >> 8) & 0xFF;
-    data[len - 2] = (crc >> 16) & 0xFF;
-    data[len - 1] = (crc >> 24) & 0xFF;
-}
-
-int BTHID::init() {
-    fd = open("/dev/hidraw0", O_RDWR | O_NONBLOCK);
     if (fd < 0) {
-        fd = -1;
-        std::cerr << "Failed to open BTHID device: " << strerror(errno) << std::endl;
-        return -1;
+        if (found_edge) {
+            std::cerr << "DualSense Edge detected. This bridge supports the standard DualSense only.\n";
+        } else {
+            std::cerr << "No Bluetooth DualSense (054c:0ce6) found. Pair and connect it to Linux first.\n";
+        }
+        return false;
     }
-    std::cout << "BTHID device opened" << std::endl;
+    std::cout << "Bluetooth DualSense opened at " << selected << '\n';
+    return true;
+}
 
+int BTHID::receive(InputReport& report) {
+    // Read beyond the size of the full input report to reject longer reports
+    // rather than accidentally treating a truncated one as a valid 0x31.
+    std::array<std::uint8_t, 1024> packet;
+    const auto count = read(fd, packet.data(), packet.size());
+    if (count < 0) {
+        return -errno;
+    }
+    if (count == 0) {
+        return -ENODEV;
+    }
+    if (count != bluetooth_input_size || packet.front() != 0x31) {
+        return 0;
+    }
+
+    const auto full_report = std::span(packet).first(bluetooth_input_size);
+    const auto expected_crc = checksum(0xa1, full_report);
+    if (!std::equal(expected_crc.begin(), expected_crc.end(), full_report.end() - 4)) {
+        return 0;
+    }
+
+    report.front() = 0x01;
+    std::copy_n(packet.begin() + 2, report.size() - 1, report.begin() + 1);
+    headphones_connected.store((packet[headphone_status_offset] & 0x01) != 0,
+                               std::memory_order_relaxed);
+    return 1;
+}
+
+int BTHID::send_output(std::span<std::uint8_t> report) {
+    std::lock_guard lock(output_mutex);
+    report[1] = static_cast<std::uint8_t>(report_sequence << 4);
+    const auto crc = checksum(0xa2, report);
+    std::copy(crc.begin(), crc.end(), report.end() - 4);
+    const auto count = write(fd, report.data(), report.size());
+    if (count < 0) {
+        return -errno;
+    }
+    if (static_cast<std::size_t>(count) != report.size()) {
+        return -EIO;
+    }
+    report_sequence = (report_sequence + 1) & 0x0f;
     return 0;
 }
 
-// Auto fill crc32 at last 4 bytes
-ssize_t BTHID::send(uint8_t *data, size_t size) const {
-    if (fd < 0) {
-        return 0;
+int BTHID::send_state(std::span<const std::uint8_t> data) {
+    if (data.empty()) {
+        return -EINVAL;
     }
-    fill_output_report_checksum(data, size);
-    const ssize_t ret = write(fd, data, size);
-    if (ret < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-        std::cerr << "BT send failed: " << strerror(errno) << std::endl;
+
+    std::array<std::uint8_t, 78> packet{};
+    packet[0] = 0x31;
+    packet[2] = 0x10;
+    std::copy_n(data.begin(), std::min(data.size(), usb_state_size), packet.begin() + 3);
+    // Preserve the controller's speaker gain when the host updates AudioControl.
+    if (packet[3] & 0x80) {
+        packet[10] |= 0x08;
     }
-    return ret;
+    return send_output(packet);
 }
 
-std::vector<std::uint8_t> BTHID::recv() const {
-    std::vector<std::uint8_t> data(128);
-    const long ret = read(fd, data.data(), data.size());
-    if (ret < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-        std::cerr << "BT recv failed: " << strerror(errno) << std::endl;
+int BTHID::send_audio(const ds5_audio::HapticsFrame& haptics, const ds5_audio::SpeakerFrame& speaker) {
+    auto packet = ds5_audio::audio_report(haptics, speaker,
+                                        headphones_connected.load(std::memory_order_relaxed),
+                                        audio_sequence++);
+    return send_output(packet);
+}
+
+int BTHID::send_feature_report(std::span<std::uint8_t> report) const {
+    if (report.size() < 5 || report.size() > 64) {
+        return -EINVAL;
     }
-    data.resize(std::ranges::max(0, (int)ret));
-    return data;
+    const auto crc = checksum(0x53, report);
+    std::copy(crc.begin(), crc.end(), report.end() - 4);
+    const auto count = ioctl(fd, HIDIOCSFEATURE(report.size()), report.data());
+    return count < 0 ? -errno : 0;
 }
 
-void BTHID::setStateData(uint8_t* data, size_t size) {
-    uint8_t outputData[78] = {};
-    outputData[0] = 0x31;
-    outputData[1] = reportSeqCounter << 4;
-    if (++reportSeqCounter == 256) {
-        reportSeqCounter = 0;
+std::vector<std::uint8_t> BTHID::get_feature_report(std::uint8_t report_id,
+                                                    std::size_t length) const {
+    std::vector<std::uint8_t> report(length);
+    report.front() = report_id;
+    const auto count = ioctl(fd, HIDIOCGFEATURE(length), report.data());
+    if (count <= 0 || static_cast<std::size_t>(count) != length || report.front() != report_id) {
+        return {};
     }
-    outputData[2] = 0x10;
-    memcpy(outputData + 3, data, size);
-    send(outputData, sizeof(outputData));
-}
-
-ssize_t BTHID::sendHaptics(const uint8_t *data) {
-    uint8_t pkt[206] = {};
-    pkt[0] = 0x33;
-    pkt[1] = reportSeqCounter << 4;
-    reportSeqCounter = (reportSeqCounter + 1) % 256;
-    pkt[2] = 0x11 | (1 << 7);
-    pkt[3] = 7;
-    pkt[4] = 0b11111110;
-    pkt[5] = BUFFER_LENGTH;
-    pkt[6] = BUFFER_LENGTH;
-    pkt[7] = BUFFER_LENGTH;
-    pkt[8] = BUFFER_LENGTH;
-    pkt[9] = BUFFER_LENGTH; // buffer length
-    pkt[10] = packetCounter++;
-    pkt[11] = 0x12 | (1 << 7);
-    pkt[12] = 64;
-    memcpy(pkt + 13, data, 64);
-    return send(pkt, sizeof(pkt));
-}
-
-ssize_t BTHID::sendSpeaker(const uint8_t *data) {
-    static uint8_t pkt[270] = {};
-    pkt[0] = 0x34;
-    pkt[1] = reportSeqCounter << 4;
-    reportSeqCounter = (reportSeqCounter + 1) & 0x0F;
-    pkt[2] = 0x11 | 0 << 6 | 1 << 7;
-    pkt[3] = 7;
-    pkt[4] = 0b11111110;
-    pkt[5] = BUFFER_LENGTH;
-    pkt[6] = BUFFER_LENGTH;
-    pkt[7] = BUFFER_LENGTH;
-    pkt[8] = BUFFER_LENGTH;
-    pkt[9] = BUFFER_LENGTH; // buffer length
-    pkt[10] = packetCounter++;
-    pkt[11] = 0x16 | 0 << 6 | 1 << 7; // Speaker: 0x13 Headset: 0x16
-    pkt[12] = 200;
-    memcpy(pkt + 13, data, 200);
-
-    return send(pkt, sizeof(pkt));
-}
-
-ssize_t BTHID::sendCombine(const uint8_t *haptics, const uint8_t *speaker) {
-    static uint8_t pkt[334] = {};
-    pkt[0] = 0x35;
-    pkt[1] = reportSeqCounter << 4;
-    reportSeqCounter = (reportSeqCounter + 1) & 0x0F;
-    pkt[2] = 0x11 | 0 << 6 | 1 << 7;
-    pkt[3] = 7;
-    pkt[4] = 0b11111110;
-    pkt[5] = BUFFER_LENGTH;
-    pkt[6] = BUFFER_LENGTH;
-    pkt[7] = BUFFER_LENGTH;
-    pkt[8] = BUFFER_LENGTH;
-    pkt[9] = BUFFER_LENGTH; // buffer length
-    pkt[10] = packetCounter++;
-    pkt[11] = 0x13 | 0 << 6 | 1 << 7; // 0x96 Speaker: 0x13 Headset: 0x16
-    pkt[12] = 200;
-    memcpy(pkt + 13, speaker, 200);
-    pkt[213] = 0x12 | 0 << 6 | 1 << 7; // 0x91
-    pkt[214] = 64;
-    memcpy(pkt + 215, haptics, 64);
-    // std::cout << "sendCombine" << std::endl;
-    // Utils::print_hex(pkt, sizeof(pkt));
-    return send(pkt, sizeof(pkt));
-}
-
-ssize_t BTHID::send_feature_report(uint8_t *data, const size_t size) const {
-    fill_feature_report_checksum(data, size);
-    const auto res = ioctl(fd, HIDIOCSFEATURE(size), data);
-    if (res < 0) {
-        perror("send_feature_report");
-    }
-    return res;
-}
-
-std::vector<uint8_t> BTHID::get_feature_report(const uint8_t reportId, const size_t maxLength) const {
-    std::vector<uint8_t> buf(maxLength);
-    buf[0] = reportId;
-    const auto res = ioctl(fd, HIDIOCGFEATURE(maxLength), buf.data());
-    if (res < 0) {
-        perror("get_feature_report");
-    }
-    return buf;
+    return report;
 }

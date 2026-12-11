@@ -1,2 +1,6 @@
 .idea/
 .clion.source.upload.marker
+
+/build/
+/dist/
+__pycache__/

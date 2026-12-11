@@ -1,140 +1,137 @@
-//
-// Created by awalol on 2026/3/30.
-//
-
+// Based on the ALSA capture in awalol/DS5Dongle_linux.
 #include "ALSARecord.h"
 
-#include <chrono>
+#include <cerrno>
+#include <cstring>
 #include <iostream>
-#include <alsa/error.h>
-#include "resample.h"
-#include "Utils.h"
 
-int ALSARecord::init() {
-    int ret = snd_pcm_open(&handle, "hw:0,0", SND_PCM_STREAM_CAPTURE, 0);
-    if (ret < 0) {
-        std::cerr << "Failed to open PCM device: " << snd_strerror(ret) << std::endl;
-        return ret;
+namespace {
+std::string find_gadget_pcm() {
+    std::string device;
+    int card = -1;
+    while (snd_card_next(&card) >= 0 && card >= 0) {
+        const std::string control_device = "hw:" + std::to_string(card);
+        snd_ctl_t* control;
+        if (snd_ctl_open(&control, control_device.c_str(), 0) < 0) {
+            continue;
+        }
+        snd_ctl_card_info_t* info;
+        snd_ctl_card_info_alloca(&info);
+        const bool is_gadget = snd_ctl_card_info(control, info) >= 0 &&
+                               std::strcmp(snd_ctl_card_info_get_driver(info), "UAC2_Gadget") == 0;
+        snd_ctl_close(control);
+        if (is_gadget) {
+            if (!device.empty()) {
+                std::cerr << "Multiple UAC2 gadget ALSA cards found. Select one with --alsa PCM.\n";
+                return {};
+            }
+            device = control_device + ",0";
+        }
     }
-    ret = snd_pcm_set_params(
-        handle,
-        SND_PCM_FORMAT_S16_LE,
-        SND_PCM_ACCESS_RW_INTERLEAVED,
-        4,
-        48000,
-        1,
-        50 * 1000 // us
-    );
-    if (ret < 0) {
-        std::cerr << "Failed to set PCM parameters: " << snd_strerror(ret) << std::endl;
-        return ret;
+    if (device.empty()) {
+        std::cerr << "UAC2 gadget ALSA capture card not found. Check snd-usb-audio gadget support "
+                     "or select a capture PCM with --alsa PCM.\n";
+    }
+    return device;
+}
+
+} // namespace
+
+ALSARecord::~ALSARecord() {
+    if (opus != nullptr) {
+        opus_encoder_destroy(opus);
+    }
+    if (pcm != nullptr) {
+        snd_pcm_close(pcm);
+    }
+}
+
+bool ALSARecord::init(const std::string& device_override) {
+    const auto device = device_override.empty() ? find_gadget_pcm() : device_override;
+    if (device.empty()) {
+        return false;
     }
 
-    ret = snd_pcm_prepare(handle);
-    if (ret < 0) {
-        std::cerr << "Failed to prepare PCM: " << snd_strerror(ret) << std::endl;
-        return ret;
+    int status = snd_pcm_open(&pcm, device.c_str(), SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK);
+    if (status >= 0) {
+        status = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
+                                    ds5_audio::input_channels, ds5_audio::usb_sample_rate, 0, 40000);
     }
-    ret = snd_pcm_start(handle);
-    if (ret < 0) {
-        std::cerr << "Failed to start PCM: " << snd_strerror(ret) << std::endl;
-        return ret;
+    if (status >= 0) {
+        status = snd_pcm_start(pcm);
+    }
+    if (status < 0) {
+        std::cerr << "Cannot start 4-channel, 48 kHz, 16-bit capture on " << device
+                  << ": " << snd_strerror(status) << '\n';
+        return false;
     }
 
-    // resampler.SetMode(true,0,false);
-    resampler.SetMode(false, 32, true, 32, 16);
-    resampler.SetRates(48000,3000);
-    resampler.SetFeedMode(true);
-    resampler.Prealloc(2,512,32);
-
-    int error = 0;
-    opus = opus_encoder_create(48000,2,OPUS_APPLICATION_AUDIO,&error);
-    if (error != OPUS_OK) {
-        std::cerr << "Failed to create opus encoder: " << error << std::endl;
-        return error;
+    opus = opus_encoder_create(ds5_audio::usb_sample_rate, ds5_audio::speaker_channels, OPUS_APPLICATION_RESTRICTED_LOWDELAY,
+                               &status);
+    if (status == OPUS_OK) {
+        status = opus_encoder_ctl(opus, OPUS_SET_BITRATE(200 * 8 * 100));
     }
-    opus_encoder_ctl(opus,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
-    opus_encoder_ctl(opus,OPUS_SET_BITRATE(200 * 8 * 100));
-    opus_encoder_ctl(opus,OPUS_SET_VBR(false));
+    if (status == OPUS_OK) {
+        status = opus_encoder_ctl(opus, OPUS_SET_VBR(0));
+    }
+    if (status != OPUS_OK) {
+        std::cerr << "Cannot set up the Opus audio encoder: " << opus_strerror(status) << '\n';
+        return false;
+    }
+    std::cout << "USB playback capture ready on " << device << '\n';
+    return true;
+}
 
-    opened = true;
+int ALSARecord::run(std::stop_token stop) {
+    ds5_audio::CaptureBlock input;
+    std::size_t frames = 0;
+    while (!stop.stop_requested()) {
+        int status = snd_pcm_wait(pcm, 50);
+        if (status == 0) {
+            frames = 0;
+            continue;
+        }
+        if (status > 0) {
+            status = static_cast<int>(snd_pcm_readi(pcm, input.data() + frames * ds5_audio::input_channels,
+                                                    ds5_audio::capture_frames - frames));
+        }
+        if (status == -EAGAIN || status == -EINTR || status == 0) {
+            continue;
+        }
+        if (status == -EPIPE || status == -ESTRPIPE) {
+            frames = 0;
+            status = snd_pcm_prepare(pcm);
+            if (status >= 0) {
+                status = snd_pcm_start(pcm);
+            }
+            if (status >= 0) {
+                continue;
+            }
+        }
+        if (status < 0) {
+            std::cerr << "USB playback capture failed: " << snd_strerror(status) << '\n';
+            return status;
+        }
+
+        frames += status;
+        if (frames != ds5_audio::capture_frames) {
+            continue;
+        }
+        frames = 0;
+
+        const auto speaker = ds5_audio::speaker_frame(input);
+        ds5_audio::SpeakerFrame encoded{};
+        const int bytes = opus_encode(opus, speaker.data(), ds5_audio::opus_frames, encoded.data(), encoded.size());
+        if (bytes <= 0) {
+            std::cerr << "Opus audio encoding failed: " << opus_strerror(bytes) << '\n';
+            return -EIO;
+        }
+
+        status = bt.send_audio(ds5_audio::haptics_frame(input), encoded);
+        if (status < 0 && status != -EAGAIN && status != -EINTR && status != -ENOBUFS) {
+            std::cerr << "Bluetooth audio output failed: " << std::strerror(-status) << '\n';
+            return status;
+        }
+    }
     return 0;
-}
-
-ssize_t ALSARecord::read(int16_t* buffer, snd_pcm_uframes_t frames) const {
-    if (!opened) {
-        return 0;
-    }
-    // 1 frames = 4ch = 4 * int16
-    ssize_t ret = snd_pcm_readi(handle, buffer, frames);
-    if (ret < 0) {
-        // perror("snd_pcm_readi"); // 会高频输出
-        snd_pcm_abort(handle);
-        snd_pcm_prepare(handle);
-        snd_pcm_start(handle);
-    }
-    return ret;
-}
-
-void ALSARecord::audio_loop() {
-    static int16_t buffer[32 * 4] = {};
-    auto frames = read(buffer,32);
-    if (frames > 0) {
-        speaker_proc(buffer,frames);
-        haptics_proc(buffer,frames);
-    }
-}
-
-static uint8_t speaker_data[200];
-
-void ALSARecord::haptics_proc(int16_t* data,ssize_t frames) {
-    WDL_ResampleSample *in_buf;
-    int nframes = resampler.ResamplePrepare(frames,2,&in_buf);
-
-    for (int i = 0; i < nframes; i++) {
-        in_buf[i * 2] = (WDL_ResampleSample) (data[i * 4 + 2] / 32768.0f);
-        in_buf[i * 2 + 1] = (WDL_ResampleSample) (data[i * 4 + 3] / 32768.0f);
-    }
-
-    WDL_ResampleSample out_buf[64];
-    int out_frames = resampler.ResampleOut(out_buf,nframes,32,2);
-    static uint8_t haptics_buf[64];
-    static int haptics_buf_pos = 0;
-
-    for (int i = 0;i < out_frames;i++) {
-        int val_l = (int) (out_buf[i * 2] * 127.0f * 2.0f);
-        int val_r = (int) (out_buf[i * 2 + 1] * 127.0f * 2.0f);
-        haptics_buf[haptics_buf_pos++] = (int8_t) std::clamp(val_l, -128, 127);
-        haptics_buf[haptics_buf_pos++] = (int8_t) std::clamp(val_r, -128, 127);
-
-        if (haptics_buf_pos != 64) {
-            continue;
-        }
-        bt.sendCombine(haptics_buf,speaker_data);
-        haptics_buf_pos = 0;
-    }
-}
-
-void ALSARecord::speaker_proc(int16_t* data,ssize_t frames) {
-    static int16_t speaker_buf[480 * 2];
-    static int speaker_buf_pos = 0;
-    for (int i = 0; i < frames; i++) {
-        speaker_buf[speaker_buf_pos++] = data[i * 4];
-        speaker_buf[speaker_buf_pos++] = data[i * 4 + 1];
-
-        if (speaker_buf_pos != 480 * 2) {
-            continue;
-        }
-        // auto last = std::chrono::system_clock::now();
-        uint16_t encodedBytes = opus_encode(
-            opus,
-            speaker_buf,
-            480,
-            speaker_data,
-            200
-            );
-        // auto now = std::chrono::system_clock::now();
-        // std::cout << "encode time: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() << "ms" << std::endl;
-        speaker_buf_pos = 0;
-    }
 }

@@ -1,0 +1,32 @@
+{
+  "package_name": "cardputerzero-ds5bridge",
+  "version": "0.1.0-1",
+  "app_name": "DualSense Bridge",
+  "bin_name": "ds5bridge",
+  "description": "Bluetooth DualSense to USB bridge for Cardputer Zero",
+  "store": {
+    "summary": "Connect a Bluetooth DualSense to a USB host with Cardputer Zero.",
+    "description": "Pair a DualSense with Cardputer Zero and expose it as a USB controller. The APPLaunch terminal menu provides pairing, status, start, stop and bridge logs. Starting the bridge requires administrator permission for Linux USB gadget configuration.",
+    "categories": ["System Tools", "Hardware & IoT"],
+    "screenshots": ["packaging/screenshots/menu-preview.png"],
+    "icon": "packaging/cardputerzero-ds5bridge.png",
+    "license": "MIT",
+    "author": { "github": "radium-wang", "display_name": "Radium Wang" },
+    "share_code": "DS5B",
+    "permissions": {
+      "camera": false,
+      "microphone": false,
+      "imu": false,
+      "network": false,
+      "additional_hardware": true,
+      "background_service": true,
+      "external_display": false
+    },
+    "locales": {
+      "zh-CN": {
+        "title": "DualSense 桥接器",
+        "summary": "用 Cardputer Zero 把蓝牙 DualSense 手柄接入 USB 主机。"
+      }
+    }
+  }
+}
