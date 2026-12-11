@@ -65,7 +65,7 @@
 ./design-previews/emulator/Run.command --gallery /tmp/cardputerzero-ui-gallery
 ```
 
-图集通过官方 SDL 窗口操作和截图。每款手柄保留按键自检、正面、斜前方（偏航 40°、俯仰 20°）、侧面 90° 和背面 180° 五张 320 × 170 LCD 原图。`overview.png` 将它们与六个功能画面按原尺寸拼在一起。`emulator.png` 保留整机窗口，`menu.png` 按窗口实际帧时间回放黑键和方向键的操作。
+图集通过官方 SDL 窗口操作和截图。每款手柄保留按键自检、正面、斜前方（偏航 40°、俯仰 20°）、侧面 90° 和背面 180° 五张 320 × 170 LCD 原图。`overview.png` 第一排展示四款手柄的二维自检，第二排展示 DualSense 的四个三维视角，第三排展示接收器主要页面。`emulator.png` 保留整机窗口，`menu.png` 按窗口实际帧时间回放黑键和方向键的操作。
 
 ### 右侧 NEXT 黑键回归检查
 

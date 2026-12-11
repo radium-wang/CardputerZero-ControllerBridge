@@ -10,9 +10,9 @@ Apple Silicon Mac 可以在带机身外壳的 CardputerZero 模拟器里试用�
 
 ### 模拟器实截
 
-[![四款手柄的按键自检、陀螺仪多视角和主要功能页](design-previews/simulator-captures/overview.png)](design-previews/simulator-captures/overview.png)
+[![四款手柄的二维自检、DualSense 陀螺仪四视角和接收器四个页面](design-previews/simulator-captures/overview.png)](design-previews/simulator-captures/overview.png)
 
-总览来自官方模拟器的 320 × 170 LCD。每一行展示一款手柄，陀螺仪截图使用键盘输入改变姿态。[逐张查看](design-previews/simulator-captures/) · [页签切换动图](design-previews/cardputerzero-simulator-menu.png) · [三维模型与来源](design-previews/gyro-mesh/ASSETS.md)
+总览使用官方模拟器的 320 × 170 LCD 实截。陀螺仪一排用初代灰 DualSense 展示同一支手柄转动后的四个视角。[查看各型号原图](design-previews/simulator-captures/) · [页签切换动图](design-previews/cardputerzero-simulator-menu.png) · [三维模型与来源](design-previews/gyro-mesh/ASSETS.md)
 
 在自检页按 M 放大手柄三维模型。支持姿态传感器的手柄以进入后的首次读数为正面，Enter 可重新校准，Esc 返回。四款模型均在本地绘制。未接手柄时可用方向键、Q 和 E 试转模型。
 
