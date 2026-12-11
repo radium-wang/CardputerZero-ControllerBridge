@@ -3,7 +3,7 @@
 在 Apple Silicon Mac 上，用 Finder 打开本目录并双击 `Run.command`。需要 Xcode Command Line Tools、Homebrew 的 `sdl2`、Node.js 18 或以上版本和 Google Chrome。在终端中也可从项目目录启动。
 
 ```sh
-./design-previews/emulator/Run.command
+./simulator/emulator/Run.command
 ```
 
 首次运行会从 CardputerZero 仓库下载 macOS 模拟器、校验 SHA-256，并将应用缓存到 `~/Library/Caches/cardputerzero-ds5-ui/`。后续运行复用该缓存。已有相同版本的模拟器时可通过 `DS5_EMULATOR_APP` 指定 `.app` 路径，Chrome 安装位置可通过 `DS5_CHROME` 指定到可执行文件。[模拟器发行包](https://github.com/CardputerZero/Emulator/releases/tag/dev-20260604-143818-b3b5b12)
@@ -49,12 +49,12 @@
 - DualSense 与 Edge 在 macOS 提供自适应扳机接口时，可分别试 L2 和 R2。从 35% 行程开始施加 18% 阻力，约 1.8 秒后自动解除。停止、切换设备和关闭窗口也会解除当前输出。
 - 同型号设备存在歧义时，macOS 适配器跳过输出。网页可另用实际设备公开的标准基础振动能力。左右握把的定点测试使用 Core Haptics，Switch HD Rumble 波形和游戏音频驱动的 DualSense 触觉需要另外验证。[Apple 手柄振动](https://developer.apple.com/documentation/gamecontroller/gcdevicehaptics) · [Apple DualSense 扳机](https://developer.apple.com/documentation/gamecontroller/gcdualsenseadaptivetrigger)
 
-需要直接以 Switch Pro 演示启动时可从终端运行 `DS5_START_MODEL=pro ./design-previews/emulator/Run.command`。可选型号为 `ds5`、`edge`、`joycon` 和 `pro`。默认进入接收器首页；另设 `DS5_START_PAGE=gyro` 可直接打开选中型号的陀螺仪。
+需要直接以 Switch Pro 演示启动时可从终端运行 `DS5_START_MODEL=pro ./simulator/emulator/Run.command`。可选型号为 `ds5`、`edge`、`joycon` 和 `pro`。默认进入接收器首页；另设 `DS5_START_PAGE=gyro` 可直接打开选中型号的陀螺仪。
 
 ## 整机窗口截图
 
 ```sh
-./design-previews/emulator/Run.command --capture /tmp/cardputerzero-ui-captures
+./simulator/emulator/Run.command --capture /tmp/cardputerzero-ui-captures
 ```
 
 `home.png` 是模拟器刚启动时的接收器首页。随后它通过 SDL 按机身方向键进入自检，再同时按住 ○、十字键上和两个摇杆的斜方向，然后松手、打开抽屉并切换型号。`selftest.png` 保留双杆偏转画面，`pages.png` 显示抽屉，`edge.png`、`joycon.png` 和 `pro.png` 分别显示另外三个型号。`models.png` 将四个型号的实际 LCD 裁切到一张图里。`feedback.png` 显示 Switch Pro 左握把演示，`gyro.png` 显示由模拟器键盘旋转的手柄。自动截图使用模拟设备，连接在 Mac 上的实体手柄不会收到此次截图操作。导出后模拟器会自动关闭。日常交互请使用不带参数的第一条命令。
@@ -62,15 +62,23 @@
 ## 型号与角度图集
 
 ```sh
-./design-previews/emulator/Run.command --gallery /tmp/cardputerzero-ui-gallery
+./simulator/emulator/Run.command --gallery /tmp/cardputerzero-ui-gallery
 ```
 
-图集通过官方 SDL 窗口操作和截图。每款手柄保留按键自检、正面、斜前方（偏航 40°、俯仰 20°）、侧面 90° 和背面 180° 五张 320 × 170 LCD 原图。`overview.png` 第一排展示四款手柄的二维自检，第二排展示 DualSense 的四个三维视角，第三排展示接收器主要页面。`emulator.png` 保留整机窗口，`menu.png` 按窗口实际帧时间回放黑键和方向键的操作。
+图集通过官方 SDL 窗口操作和截图。每款手柄保留按键自检、正面、斜前方（偏航 40°、俯仰 20°）、侧面 90° 和背面 180° 五张 320 × 170 LCD 原图。
+
+`overview.png` 为 1376 × 768 像素，按三排展示模拟器画面。
+
+1. 接收器的首页、手柄管理、振动与扳机、连接诊断。
+2. DualSense、DualSense Edge、Joy-Con 和 Switch Pro Controller 的二维按键自检。
+3. 初代灰配色的 DualSense 30 周年纪念版的正面、斜前方、侧面、背面。
+
+`emulator.png` 保留整机窗口，`menu.png` 按窗口实际帧时间回放黑键和方向键的操作。
 
 ### 右侧 NEXT 黑键回归检查
 
 ```sh
-./design-previews/emulator/Run.command --check-keys /tmp/cardputerzero-key-check
+./simulator/emulator/Run.command --check-keys /tmp/cardputerzero-key-check
 ```
 
 此检查实际点击官方机身外壳上的 NEXT 和 ESC/HOME。在首页连续按 NEXT 5 次和 12 次后仍可打开页签，在自检页按 10 次应停留原页，第 11 次进入反馈页。另检查按住 NEXT、展开页签时连按、陀螺仪页连按，以及 LCD 的滚动位置和焦点。程序将每一步的窗口 LCD 裁图写入输出目录。

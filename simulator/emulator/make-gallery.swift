@@ -32,12 +32,12 @@ func lcd(_ name: String, _ x: Int, _ top: Int) {
 }
 
 let sections: [(String, [(String, String)])] = [
+    ("接收器", [("home", "首页"), ("management", "手柄管理"),
+              ("feedback", "振动与扳机"), ("diagnostics", "连接诊断")]),
     ("按键自检", [("ds5-2d", "DualSense"), ("edge-2d", "DualSense Edge"),
                ("joycon-2d", "Joy-Con"), ("pro-2d", "Switch Pro Controller")]),
-    ("陀螺仪  /  DualSense", [("ds5-front", "正面"), ("ds5-oblique", "斜前方"),
-                           ("ds5-side", "侧面"), ("ds5-back", "背面")]),
-    ("接收器", [("home", "首页"), ("management", "手柄管理"),
-              ("feedback", "振动与扳机"), ("diagnostics", "连接诊断")])
+    ("陀螺仪  /  DualSense 30 周年纪念版", [("ds5-front", "正面"), ("ds5-oblique", "斜前方"),
+                                   ("ds5-side", "侧面"), ("ds5-back", "背面")])
 ]
 for (row, section) in sections.enumerated() {
     let top = 18 + row * 250
