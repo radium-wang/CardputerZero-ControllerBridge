@@ -197,17 +197,18 @@ void pushShellKey(int skinX, int skinY, bool down) {
     event.button.y = skinY * h / 840;
     SDL_PushEvent(&event);
 }
+void pushKeyboardKey(SDL_Keycode key, bool down) {
+    SDL_Event event{};
+    event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    event.key.windowID = SDL_GetWindowID(SDL_GetWindowFromID(1));
+    event.key.keysym.sym = key;
+    event.key.keysym.scancode = SDL_GetScancodeFromKey(key);
+    event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+    SDL_PushEvent(&event);
+}
 void demoInputs(bool down) {
-    // The native SDL queue can hold several keyboard keys plus one clicked skin key.
-    for (SDL_Keycode key : {SDLK_t, SDLK_r, SDLK_n, SDLK_j, SDLK_1}) {
-        SDL_Event event{};
-        event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
-        event.key.windowID = SDL_GetWindowID(SDL_GetWindowFromID(1));
-        event.key.keysym.sym = key;
-        event.key.keysym.scancode = SDL_GetScancodeFromKey(key);
-        event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
-        SDL_PushEvent(&event);
-    }
+    for (SDL_Keycode key : {SDLK_t, SDLK_r, SDLK_n, SDLK_j, SDLK_1})
+        pushKeyboardKey(key, down);
     pushShellKey(307, 676, down); // S, the simulated circle button
 }
 bool writePNG(const std::string &path, std::vector<unsigned char> &rgba, int w, int h) {
@@ -235,14 +236,18 @@ bool writePNG(const std::string &path, std::vector<unsigned char> &rgba, int w, 
         CFRelease(url);
     return ok;
 }
-bool capture(const char *name, int tile) {
+bool readWindow(std::vector<unsigned char> &rgba, int &w, int &h) {
     // Read only the official SDL window's renderer, never the desktop.
     SDL_Renderer *r = SDL_GetRenderer(SDL_GetWindowFromID(1));
-    int w = 0, h = 0;
     if (!r || SDL_GetRendererOutputSize(r, &w, &h) < 0 || w <= 0 || h <= 0)
         return false;
-    std::vector<unsigned char> rgba(static_cast<size_t>(w) * h * 4);
-    if (SDL_RenderReadPixels(r, nullptr, SDL_PIXELFORMAT_RGBA32, rgba.data(), w * 4) != 0)
+    rgba.resize(static_cast<size_t>(w) * h * 4);
+    return SDL_RenderReadPixels(r, nullptr, SDL_PIXELFORMAT_RGBA32, rgba.data(), w * 4) == 0;
+}
+bool capture(const char *name, int tile) {
+    int w = 0, h = 0;
+    std::vector<unsigned char> rgba;
+    if (!readWindow(rgba, w, h))
         return false;
     const std::string dir = getenv("DS5_CAPTURE_DIR");
     if (!writePNG(dir + "/" + name, rgba, w, h))
@@ -270,53 +275,93 @@ bool capture(const char *name, int tile) {
     }
     return tile != 3 || writePNG(dir + "/models.png", sheet, sheetW, sheetH);
 }
+#include "gallery.inc"
+
 void captureDemo(lv_timer_t *) {
     // Input follows the same SDL keyboard and skin callbacks used during interaction.
     struct CaptureStep {
         SDL_Keycode expected;
         const char *name;
         int nextX, nextY, tile;
+        bool expectNoNavigation = false;
     };
+    constexpr int simulatePad = -1, computerHome = -2;
+    // Official 1280×840 skin: ESC is x=49..123, HOME x=158..232 at y=365..409.
     static constexpr CaptureStep sequence[] = {
-        {SDLK_s, "selftest.png", 531, 774, 0}, // X: open the drawer
-        {SDLK_x, "pages.png", 87, 385, -1},    // Esc: close it
-        {SDLK_ESCAPE, nullptr, 643, 774, -1},  // C: next model
-        {SDLK_c, "edge.png", 643, 774, 1},      {SDLK_c, "joycon.png", 643, 774, 2},
-        {SDLK_c, "pro.png", 1201, 385, 3},  // NEXT / Tab opens feedback
-        {SDLK_TAB, nullptr, 1201, 676, -1}, // Enter previews the selected handle
-        {SDLK_RETURN, "feedback.png", 0, 0, -1}};
-    static int step = -1;
+        {SDLK_UNKNOWN, "home.png", 531, 774, -1},  // Down while the drawer is closed
+        {SDLK_x, nullptr, 85, 385, -1, true},      // left black ESC/HOME cap opens
+        {SDLK_ESCAPE, nullptr, 85, 385, -1},       // same black cap closes
+        {SDLK_ESCAPE, nullptr, computerHome, 0, -1}, // computer Home opens
+        {SDLK_HOME, nullptr, computerHome, 0, -1}, // computer Home closes
+        {SDLK_HOME, nullptr, 195, 385, -1},        // physical HOME opens again
+        {SDLK_HOME, nullptr, 531, 774, -1},        // Down focuses gamepad management
+        {SDLK_x, nullptr, 531, 774, -1},           // Down focuses the input self-test
+        {SDLK_x, nullptr, 195, 385, -1},           // HOME closes the drawer on the self-test
+        {SDLK_HOME, nullptr, simulatePad, 0, -1},  // hold the buttons and sticks
+        {SDLK_s, "selftest.png", 195, 385, 0},     // HOME reopens the self-test tab
+        {SDLK_HOME, "pages.png", 195, 385, -1},    // HOME closes
+        {SDLK_HOME, nullptr, 643, 774, -1},        // C: next model
+        {SDLK_c, "edge.png", 643, 774, 1},
+        {SDLK_c, "joycon.png", 643, 774, 2},
+        {SDLK_c, "pro.png", 1201, 385, 3},            // NEXT / Tab opens feedback
+        {SDLK_TAB, nullptr, 1201, 676, -1},           // Enter previews the selected handle
+        {SDLK_RETURN, "feedback.png", 1201, 385, -1}, // Tab: self-test
+        {SDLK_TAB, nullptr, 1089, 774, -1},           // M: gyro page
+        {SDLK_m, nullptr, 643, 774, -1},              // C: yaw right
+        {SDLK_c, nullptr, 643, 774, -1},
+        {SDLK_c, nullptr, 643, 774, -1},
+        {SDLK_c, nullptr, 643, 774, -1},
+        {SDLK_c, nullptr, 531, 676, -1}, // F twice: pitch up
+        {SDLK_f, nullptr, 531, 676, -1},
+        {SDLK_f, nullptr, 195, 578, -1},       // Q: roll
+        {SDLK_q, "gyro.png", 1201, 676, -1},   // Enter recenters
+        {SDLK_RETURN, nullptr, 87, 385, -1},   // Esc returns to the self-test
+        {SDLK_ESCAPE, nullptr, 1089, 774, -1}, // M reopens 3D
+        {SDLK_m, nullptr, 1089, 774, -1},      // M also exits
+        {SDLK_m, nullptr, 0, 0, -1}};
+    static int step = 0;
     static Uint32 deadline = 0, start = SDL_GetTicks();
     static unsigned atInput = 0;
     const Uint32 now = SDL_GetTicks();
-    if (now - start > 30000) {
+    if (now - start > 45000) {
         std::fprintf(stderr, "[DS5] Capture step %d, last key %s, %u LCD frames\n", step,
                      SDL_GetKeyName(lastKeyDown), frameCount);
         fail("Screenshot run timed out");
     }
     if (!frameCount || now < deadline)
         return;
-    if (step < 0) {
+    const auto &action = sequence[step];
+    if (lastKeyDown != action.expected || (!action.expectNoNavigation && frameCount <= atInput))
+        return;
+    if (action.expectNoNavigation) {
+        const std::string ready = std::string(getenv("DS5_CAPTURE_DIR")) + "/.closed-nav-ready";
+        if (access(ready.c_str(), F_OK) != 0)
+            return;
+    }
+    if (step == 0 && !deadline) {
+        deadline = now + 250; // Let the first LVGL frame reach SDL before capturing Home.
+        return;
+    }
+    const bool selfTest = action.name && std::strcmp(action.name, "selftest.png") == 0;
+    if (selfTest) {
+        const std::string ready = std::string(getenv("DS5_CAPTURE_DIR")) + "/.input-ready";
+        if (access(ready.c_str(), F_OK) != 0)
+            return;
+    }
+    if (action.name && !capture(action.name, action.tile))
+        fail("Could not capture the simulator window");
+    if (!action.nextX) {
+        quit();
+        return;
+    }
+    if (selfTest)
+        demoInputs(false);
+    if (action.nextX == computerHome) {
+        pushKeyboardKey(SDLK_HOME, true);
+        pushKeyboardKey(SDLK_HOME, false);
+    } else if (action.nextX == simulatePad) {
         demoInputs(true);
     } else {
-        const auto &action = sequence[step];
-        if (lastKeyDown != action.expected || frameCount <= atInput)
-            return;
-        if (step == 0) {
-            // The renderer writes this after confirming the held buttons, both scope labels,
-            // and the current HUD input, then sending that exact frame to this canvas.
-            const std::string ready = std::string(getenv("DS5_CAPTURE_DIR")) + "/.input-ready";
-            if (access(ready.c_str(), F_OK) != 0)
-                return;
-        }
-        if (action.name && !capture(action.name, action.tile))
-            fail("Could not capture the simulator window");
-        if (!action.nextX) {
-            quit();
-            return;
-        }
-        if (step == 0)
-            demoInputs(false);
         pushShellKey(action.nextX, action.nextY, true);
         pushShellKey(action.nextX, action.nextY, false);
     }
@@ -370,6 +415,10 @@ extern "C" void lv_sdl_keyboard_handler(SDL_Event *event) {
         if (!event->key.repeat)
             send("ENTER\n");
         break;
+    case SDLK_HOME:
+        if (!event->key.repeat)
+            send("HOME\n");
+        break;
     case SDLK_ESCAPE:
         if (!event->key.repeat)
             send("ESC\n");
@@ -377,6 +426,14 @@ extern "C" void lv_sdl_keyboard_handler(SDL_Event *event) {
     case SDLK_TAB:
         if (!event->key.repeat)
             send("TAB\n");
+        break;
+    case SDLK_m:
+        if (!event->key.repeat)
+            send("M\n");
+        break;
+    case SDLK_F13:
+        if (getenv("DS5_GALLERY_DIR"))
+            send(("GALLERY " + galleryName + "\n").c_str());
         break;
     case SDLK_SPACE:
         if (!event->key.repeat)
@@ -403,6 +460,8 @@ extern "C" void ui_init() {
     std::atexit(stopRenderer);
     startRenderer();
     lv_timer_create(readFrames, 16, nullptr);
-    if (getenv("DS5_CAPTURE_DIR"))
+    if (getenv("DS5_GALLERY_DIR"))
+        lv_timer_create(captureGallery, 12, nullptr);
+    else if (getenv("DS5_CAPTURE_DIR"))
         lv_timer_create(captureDemo, 50, nullptr);
 }

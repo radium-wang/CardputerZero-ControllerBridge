@@ -6,7 +6,15 @@
 
 ## 在 Mac 上试用像素界面
 
-Apple Silicon Mac 可以在带机身外壳的 CardputerZero 模拟器里试用四款按键图。自检页按左右切换预览型号，Edge 按 Enter 翻面。按键沿键帽亮起，两支摇杆的实时坐标显示在握把之间。连接兼容手柄后，界面按识别到的型号切换，实际可读按键取决于系统与驱动。[运行说明](design-previews/emulator/README.md) · [四款自检画面](design-previews/cardputerzero-simulator-models.png)
+Apple Silicon Mac 可以在带机身外壳的 CardputerZero 模拟器里试用界面。首页显示接收控制。短按左上角标有 ESC / HOME 的黑键展开页签，上下移动高亮就会换页，再短按收起。电脑键盘上的 Esc 或 Home 同样可用。在自检页，M 打开陀螺仪，Tab 进入振动与扳机测试，左右键切换预览型号，Edge 按 Enter 翻面。连接兼容手柄后，界面按识别到的型号切换。[运行说明](design-previews/emulator/README.md) · [四款自检画面](design-previews/cardputerzero-simulator-models.png)
+
+### 模拟器实截
+
+[![四款手柄的按键自检、陀螺仪多视角和主要功能页](design-previews/simulator-captures/overview.png)](design-previews/simulator-captures/overview.png)
+
+总览来自官方模拟器的 320 × 170 LCD。每一行展示一款手柄，陀螺仪截图使用键盘输入改变姿态。[逐张查看](design-previews/simulator-captures/) · [页签切换动图](design-previews/cardputerzero-simulator-menu.png) · [三维模型与来源](design-previews/gyro-mesh/ASSETS.md)
+
+在自检页按 M 放大手柄三维模型。支持姿态传感器的手柄以进入后的首次读数为正面，Enter 可重新校准，Esc 返回。四款模型均在本地绘制。未接手柄时可用方向键、Q 和 E 试转模型。
 
 按 Tab 打开反馈测试。界面根据系统报告的能力提供握把振动或 DualSense 的 L2、R2 阻力测试。未连接手柄时可演示操作流程。确认实际振感需要接入实体手柄。ARM64 预览安装包使用终端菜单。
 

@@ -14,10 +14,10 @@ if [ "$(uname -sm)" != 'Darwin arm64' ]; then
     echo 'This launcher requires Apple Silicon macOS.' >&2
     exit 1
 fi
-if [ "$#" -ne 0 ] && { [ "$#" -ne 2 ] || [ "$1" != '--capture' ]; }; then
-    echo 'Usage: Run.command [--capture OUTPUT_DIRECTORY]' >&2
-    exit 2
-fi
+case "$#:${1:-}" in
+    0:|2:--gallery|2:--capture|2:--check-keys) ;;
+    *) echo 'Usage: Run.command [--capture|--gallery|--check-keys OUTPUT_DIRECTORY]' >&2; exit 2 ;;
+esac
 
 cache=${DS5_EMULATOR_CACHE:-"$HOME/Library/Caches/cardputerzero-ds5-ui"}
 app=${DS5_EMULATOR_APP:-"$cache/$app_name"}
@@ -66,17 +66,33 @@ fi
 
 if [ "$#" -eq 2 ]; then
     mkdir -p "$2" "$work/captures"
+    if [ "$1" = --check-keys ]; then export DS5_KEY_CHECK=1; fi
+    if [ "$1" != --capture ]; then
+        export DS5_GALLERY_DIR="$work/captures"
+    fi
     DS5_CAPTURE_DIR="$work/captures"
     export DS5_CAPTURE_DIR SDL_RENDER_DRIVER=software
 fi
 "$app/Contents/MacOS/cardputer-emu" "$work/live-preview.dylib"
 if [ "$#" -eq 2 ]; then
-    for name in selftest pages edge joycon pro models feedback; do
+    expected="home selftest pages edge joycon pro models feedback gyro"
+    if [ "$1" = --check-keys ]; then expected="keys-feedback-open-finish"; fi
+    if [ "$1" = --gallery ]; then
+        expected="home management diagnostics feedback drawer emulator"
+        for model in ds5 edge joycon pro; do
+            for view in 2d front oblique side back; do expected="$expected $model-$view"; done
+        done
+    fi
+    for name in $expected; do
         if [ ! -s "$work/captures/$name.png" ]; then
             echo "The emulator exited before $name.png was ready." >&2
             exit 1
         fi
     done
+    if [ "$1" = --gallery ]; then
+        swift "$base/make-gallery.swift" "$work/captures"
+        python3 "$base/make-menu.py" "$work/captures"
+    fi
     mv "$work"/captures/*.png "$2/"
-    echo "Saved six simulator captures and the four-model LCD overview in $2"
+    echo "Saved simulator captures in $2"
 fi

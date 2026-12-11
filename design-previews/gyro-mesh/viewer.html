@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手柄三维模型</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#182b27;background:#ebece6}
+body{max-width:980px;margin:3vh auto;padding:0 18px}
+header,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}
+h1{font-size:clamp(20px,4vw,31px);font-weight:550}button,select,label.load{font:inherit;color:inherit;background:#f3f4ee;border:1px solid #aebbb1;border-radius:6px;padding:6px 10px}
+button,label.load,select{cursor:pointer}button[aria-pressed=true]{background:#27453b;color:white}
+.stage{position:relative;background:#dce0d9;aspect-ratio:1.9;margin:4px 0 14px}
+canvas,.stage img{width:100%;height:100%;display:block;object-fit:contain}canvas{touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+[hidden]{display:none!important}input[type=file]{width:1px;height:1px;position:absolute;opacity:0}label:focus-within{outline:2px solid #1a5641}
+output{font-variant-numeric:tabular-nums;margin-left:auto}p{color:#4a6158;font-size:14px;line-height:1.5}
+</style>
+<header><h1>手柄三维模型</h1><label class="load">打开本地 GLB<input type="file" id="file" accept=".glb"></label></header>
+<div class="stage"><img id="still" src="four-views.png" alt="四款手柄的多角度审阅图"><canvas hidden tabindex="0" aria-label="拖动旋转手柄，方向键微调角度"></canvas></div>
+<footer><select id="models" aria-label="选择手柄"><option value="ds5">DualSense</option><option value="edge">DualSense Edge</option>
+<option value="joycon">Joy-Con</option><option value="pro">Switch Pro</option></select>
+<button data-yaw="0">正面</button><button data-yaw="38">斜前方</button><button data-yaw="90">侧面</button><button data-yaw="180">背面</button><output></output></footer>
+<p role="status"></p>
+<script src="mesh-preview.js"></script>
+<script>
+(() => {
+  const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+  const status=document.querySelector('[role=status]'),still=document.querySelector('#still'),select=document.querySelector('#models');
+  const angle=document.querySelector('output'),buttons=[...document.querySelectorAll('button[data-yaw]')];
+  let model,yaw=0,pitch=0,drag=null,frame=0,revision=0;
+  function draw(){
+    frame=0;
+    if(!model)return;
+    canvas.width=640;canvas.height=340;
+    const pixels=ControllerMesh.render(model,canvas.width,canvas.height,{yaw,pitch});
+    ctx.putImageData(new ImageData(pixels,canvas.width,canvas.height),0,0);
+    angle.textContent=Math.round(yaw)+'° / '+Math.round(pitch)+'°';
+    for(const btn of buttons)btn.setAttribute('aria-pressed',String(Number(btn.dataset.yaw)===yaw&&pitch===(yaw===38?14:0)));
+  }
+  function update(){if(!frame)frame=requestAnimationFrame(draw);}
+  function accept(bytes){
+    model=ControllerMesh.open(bytes);yaw=0;pitch=0;canvas.hidden=false;still.hidden=true;
+    status.textContent='拖动旋转，方向键可逐度微调。';update();
+  }
+  function showStill(){
+    model=null;canvas.hidden=true;still.hidden=false;still.src=select.value+'.png';angle.textContent='';
+    for(const b of buttons)b.removeAttribute('aria-pressed');
+    status.textContent='打开同目录中对应的 GLB 文件即可拖动旋转。';
+  }
+  async function load(){
+    const version=++revision;
+    showStill();
+    if(location.protocol==='file:')return;
+    try{
+      const response=await fetch(select.value+'.glb');
+      if(!response.ok)throw Error('文件读取失败');
+      const bytes=await response.arrayBuffer();if(version===revision)accept(bytes);
+    }catch(error){if(version===revision)status.textContent=error.message;}
+  }
+  select.onchange=load;
+  document.querySelector('#file').onchange=async e=>{
+    const file=e.target.files[0];if(!file)return;
+    const version=++revision;
+    try{
+      const bytes=await file.arrayBuffer();if(version!==revision)return;
+      const name=file.name.replace(/\.glb$/i,'');
+      if([...select.options].some(o=>o.value===name))select.value=name;
+      accept(bytes);
+    }catch(error){status.textContent=error.message;}
+  };
+  for(const b of buttons)b.onclick=()=>{
+    if(!model){status.textContent='请先打开 GLB 文件，然后选择视角。';return;}
+    yaw=Number(b.dataset.yaw);pitch=yaw===38?14:0;update();
+  };
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY];};
+  canvas.onpointermove=e=>{
+    if(!drag)return;
+    yaw=(yaw+(e.clientX-drag[0])*.6)%360;pitch=Math.max(-90,Math.min(90,pitch+(e.clientY-drag[1])*.6));drag=[e.clientX,e.clientY];update();
+  };
+  canvas.onlostpointercapture=()=>{drag=null;};
+  canvas.onkeydown=e=>{
+    const step={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[e.key];
+    if(step){e.preventDefault();yaw=(yaw+step[0])%360;pitch=Math.max(-90,Math.min(90,pitch+step[1]));update();}
+  };
+  load();
+})();
+</script>
+</html>

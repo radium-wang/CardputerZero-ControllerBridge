@@ -2,6 +2,7 @@
 #import <CoreHaptics/CoreHaptics.h>
 #import <Foundation/Foundation.h>
 #import <GameController/GameController.h>
+#import <math.h>
 #import <signal.h>
 
 static GCController *activeController;
@@ -90,6 +91,117 @@ static NSDictionary<NSString *, GCController *> *match(NSString *model, NSString
     return nil;
 }
 
+// All state and stdout writes below belong to the main dispatch queue.
+static GCController *motionController;
+static dispatch_source_t motionTimer;
+static BOOL activatedMotion, freshPose;
+static GCQuaternion latestPose;
+static NSUInteger motionGeneration;
+static NSDictionary *motionIdentity;
+
+static void writeJSON(NSDictionary *message) {
+    NSData *json = [NSJSONSerialization dataWithJSONObject:message options:0 error:nil];
+    if (json) {
+        fwrite(json.bytes, 1, json.length, stdout);
+        fputc('\n', stdout);
+        fflush(stdout);
+    }
+}
+
+static void stopMotion(void) {
+    ++motionGeneration;
+    if (motionTimer) {
+        dispatch_source_cancel(motionTimer);
+        motionTimer = nil;
+    }
+    GCMotion *m = motionController.motion;
+    m.valueChangedHandler = nil;
+    if (activatedMotion)
+        m.sensorsActive = NO;
+    motionController = nil;
+    motionIdentity = nil;
+    freshPose = NO;
+    activatedMotion = NO;
+}
+
+// GCMotion uses a right-handed controller frame. Model X is right, Y is the
+// shoulder end, and Z points out of the button face, so the basis is unchanged.
+static BOOL normalizedPose(GCQuaternion raw, GCQuaternion *out) {
+    double norm = sqrt(raw.x * raw.x + raw.y * raw.y + raw.z * raw.z + raw.w * raw.w);
+    if (!isfinite(norm) || norm < 0.000001)
+        return NO;
+    *out = (GCQuaternion){raw.x / norm, raw.y / norm, raw.z / norm, raw.w / norm};
+    return YES;
+}
+
+static NSDictionary *startMotion(NSDictionary *request, NSDictionary *devices) {
+    stopMotion();
+    NSString *model = request[@"model"];
+    if (!devices.count)
+        return unavailable(@"macOS 未能唯一识别这个实体手柄");
+    BOOL rateOnly = NO;
+    for (NSString *half in @[ @"left", @"right" ]) {
+        GCController *candidate = devices[half];
+        if (candidate.motion.hasAttitude) {
+            motionController = candidate;
+            break;
+        }
+        rateOnly |= candidate.motion.hasRotationRate;
+    }
+    if (!motionController)
+        return unavailable(rateOnly ? @"仅有角速度，无稳定姿态" : @"系统未提供该手柄的姿态");
+    NSString *source = @"macOS 姿态";
+    NSString *actual = kind(motionController);
+    if ([actual isEqual:@"left"])
+        source = @"左 Joy-Con 姿态";
+    if ([actual isEqual:@"right"])
+        source = @"右 Joy-Con 姿态";
+    if ([actual isEqual:@"pair"])
+        source = @"Joy-Con 组合姿态";
+    motionIdentity = @{
+        @"model" : model,
+        @"side" : request[@"side"] ?: NSNull.null,
+        @"stream" : request[@"stream"] ?: @0
+    };
+    NSUInteger generation = motionGeneration;
+    GCMotion *m = motionController.motion;
+    m.valueChangedHandler = ^(GCMotion *sample) {
+      GCQuaternion q;
+      if (!normalizedPose(sample.attitude, &q))
+          return;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (generation == motionGeneration) {
+            latestPose = q;
+            freshPose = YES;
+        }
+      });
+    };
+    if (m.sensorsRequireManualActivation && !m.sensorsActive) {
+        m.sensorsActive = YES;
+        activatedMotion = YES;
+    }
+    // Publish at most one newly received hardware sample per tick. An idle sensor
+    // never produces synthetic identity samples or extrapolated rotations.
+    motionTimer =
+        dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(motionTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 30),
+                              NSEC_PER_SEC / 30, NSEC_PER_MSEC * 2);
+    dispatch_source_set_event_handler(motionTimer, ^{
+      if (!freshPose || generation != motionGeneration)
+          return;
+      freshPose = NO;
+      NSMutableDictionary *detail = [motionIdentity mutableCopy];
+      detail[@"event"] = @"pose";
+      detail[@"x"] = @(latestPose.x);
+      detail[@"y"] = @(latestPose.y);
+      detail[@"z"] = @(latestPose.z);
+      detail[@"w"] = @(latestPose.w);
+      writeJSON(detail);
+    });
+    dispatch_resume(motionTimer);
+    return @{@"ok" : @YES, @"source" : source};
+}
+
 static GCHapticsLocality locality(GCController *c, NSString *side) {
     if (!c.haptics)
         return nil;
@@ -106,6 +218,12 @@ static GCHapticsLocality locality(GCController *c, NSString *side) {
 
 static NSDictionary *handle(NSDictionary *request) {
     NSString *action = request[@"action"], *model = request[@"model"], *effect = request[@"effect"];
+    if ([action isEqual:@"motionStart"])
+        return startMotion(request, match(model, request[@"side"]));
+    if ([action isEqual:@"motionStop"]) {
+        stopMotion();
+        return @{@"ok" : @YES};
+    }
     if ([action isEqual:@"stop"]) {
         stopPlayback();
         return @{@"ok" : @YES};
@@ -179,6 +297,14 @@ int main(void) {
                                                     usingBlock:^(NSNotification *n) {
                                                       if (n.object == activeController)
                                                           stopPlayback();
+                                                      if (n.object == motionController) {
+                                                          NSMutableDictionary *event =
+                                                              [motionIdentity mutableCopy];
+                                                          event[@"event"] = @"motionEnd";
+                                                          event[@"message"] = @"姿态来源已断开";
+                                                          stopMotion();
+                                                          writeJSON(event);
+                                                      }
                                                     }];
         // Node closes stdin on exit. TERM/INT also release any active trigger before quitting.
         static dispatch_source_t signals[2];
@@ -189,6 +315,7 @@ int main(void) {
                                                 dispatch_get_main_queue());
             dispatch_source_set_event_handler(signals[i], ^{
               stopPlayback();
+              stopMotion();
               exit(0);
             });
             dispatch_resume(signals[i]);
@@ -207,18 +334,14 @@ int main(void) {
                   dispatch_sync(dispatch_get_main_queue(), ^{
                     NSMutableDictionary *reply = [handle(request) mutableCopy];
                     reply[@"id"] = request[@"id"];
-                    NSData *json = [NSJSONSerialization dataWithJSONObject:reply
-                                                                   options:0
-                                                                     error:nil];
-                    fwrite(json.bytes, 1, json.length, stdout);
-                    fputc('\n', stdout);
-                    fflush(stdout);
+                    writeJSON(reply);
                   });
               }
           }
           free(line);
           dispatch_async(dispatch_get_main_queue(), ^{
             stopPlayback();
+            stopMotion();
             exit(0);
           });
         });

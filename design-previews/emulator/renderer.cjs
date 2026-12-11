@@ -11,7 +11,7 @@ const { inflateSync } = require('node:zlib');
 const { pathToFileURL } = require('node:url');
 
 const {feedbackBridge} = require('./feedback.cjs');
-const feedback = feedbackBridge(process.env.DS5_FEEDBACK);
+const feedback = feedbackBridge(process.env.DS5_FEEDBACK, forwardMotion);
 let mainFrame, feedbackContext;
 
 const WIDTH = 320;
@@ -21,7 +21,7 @@ const prototype = process.argv[2] || path.resolve(__dirname, '../dualsense-recei
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const keys = {
   UP: ['ArrowUp', 38], DOWN: ['ArrowDown', 40], LEFT: ['ArrowLeft', 37], RIGHT: ['ArrowRight', 39],
-  ENTER: ['Enter', 13], ESC: ['Escape', 27], TAB: ['Tab', 9], SPACE: [' ', 32],
+  HOME: ['Home',36], M: ['m', 77], ENTER: ['Enter', 13], ESC: ['Escape', 27], TAB: ['Tab', 9], SPACE: [' ', 32],
 };
 const padIds = new Set('up down left right triangle circle cross square L1 L2 R1 R2 L3 R3 create options ps touch mute'.split(' '));
 
@@ -97,11 +97,19 @@ function receive(chunk) {
   while ((end = partial.indexOf('\0')) >= 0) {
     const message = JSON.parse(partial.slice(0, end));
     partial = partial.slice(end + 1);
+    if (message.sessionId === session && message.method === 'Page.screencastFrame') {
+      const {sessionId:frameId, data} = message.params;
+      request('Page.screencastFrameAck', {sessionId:frameId}).catch(fail);
+      if (drawerMoving && !stopping) sendFrame(framebuffer(Buffer.from(data, 'base64'))).catch(fail);
+      continue;
+    }
     if (message.sessionId === session && message.method === 'Runtime.executionContextCreated') {
       const c=message.params.context;
       if(c.auxData?.isDefault && c.auxData.frameId===mainFrame && c.origin.startsWith('file://')) feedbackContext=c.id;
     }
-    if (message.sessionId === session && message.method === 'Runtime.executionContextDestroyed' && message.params.executionContextId===feedbackContext) feedbackContext=undefined;
+    if (message.sessionId === session && message.method === 'Runtime.executionContextDestroyed' && message.params.executionContextId===feedbackContext) {
+      feedbackContext=undefined; pendingMotion=null; feedback.release();
+    }
     if (message.sessionId === session && message.method === 'Runtime.bindingCalled' && message.params.name==='dsFeedbackCall') {
       const contextId=message.params.executionContextId;
       if(contextId!==feedbackContext) continue;
@@ -116,7 +124,8 @@ function receive(chunk) {
     }
     if (message.sessionId === session && message.method === 'Runtime.bindingCalled' &&
         message.params.name === 'dsFrameInvalidated') {
-      draw().catch(fail);
+      if (message.params.payload.startsWith('drawer:')) sampleDrawer(Number(message.params.payload.slice(7)));
+      else if (!drawerMoving) draw().catch(fail);
       continue;
     }
     const reply = pending.get(message.id);
@@ -128,14 +137,53 @@ function receive(chunk) {
   }
 }
 
+let pendingMotion, sendingMotion=false;
+async function forwardMotion(sample) {
+  // Collapse samples while the web renderer is busy; one in-flight IPC at most.
+  pendingMotion=sample;
+  if(sendingMotion || !feedbackContext || stopping) return;
+  sendingMotion=true;
+  try {
+    while(pendingMotion && feedbackContext && !stopping) {
+      const newest=pendingMotion;pendingMotion=null;
+      await request('Runtime.evaluate',{contextId:feedbackContext,
+        expression:`window.dsNativeMotionEvent?.(${JSON.stringify(newest)})`});
+    }
+  } catch (error) { if(!stopping && feedbackContext) console.error('Motion:',error.message); }
+  finally { sendingMotion=false; }
+}
+
 async function evaluate(expression) {
   const result = await request('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true});
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
   return result.result.value;
 }
 
+async function gyroMeshScripts() {
+  const directory = path.resolve(__dirname, '../gyro-mesh');
+  const ids = ['ds5', 'edge', 'joycon', 'pro'];
+  const [renderer, adapter, ...files] = await Promise.all([
+    fs.readFile(path.join(directory, 'mesh-preview.js'), 'utf8'),
+    fs.readFile(path.join(directory, 'device-view.js'), 'utf8'),
+    ...ids.map(id => fs.readFile(path.join(directory, id + '.glb'))),
+  ]);
+  const encoded = Object.fromEntries(ids.map((id, i) => [id, files[i].toString('base64')]));
+  // Browser-side function. Model bytes come from the checkout, with no file-origin
+  // fetch permissions. Decode a GLB only on its first appearance in the viewport.
+  function attach(files) {
+    window.dsInstallGyroMeshView(id => {
+      const text = atob(files[id]);
+      const bytes = Uint8Array.from(text, character => character.charCodeAt(0));
+      delete files[id];
+      return bytes.buffer;
+    });
+  }
+  const code = [renderer, adapter, `(${attach})(${JSON.stringify(encoded)});`].join('\n');
+  return '<script>' + code.replace(/<\/script/gi, '<\\/script') + '</script>';
+}
+
 async function open() {
-  const [fragment] = await Promise.all([fs.readFile(prototype, 'utf8'), fs.access(chrome)]);
+  const [fragment, gyro] = await Promise.all([fs.readFile(prototype, 'utf8'), gyroMeshScripts(), fs.access(chrome)]);
   profile = await fs.mkdtemp(path.join(os.tmpdir(), 'cardputerzero-ds5-render-'));
   browser = spawn(chrome, ['--headless', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     '--disable-background-networking', '--disable-component-update', '--hide-scrollbars', '--force-color-profile=srgb',
@@ -164,8 +212,10 @@ async function open() {
   // supported by Chrome. The content policy disables all network loads.
   const page = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:">' +
-    '<style>html,body{margin:0;overflow:hidden}#ds5-receiver-design .ds-stage{padding:0!important}</style>' +
-    feedback.bootstrap + fragment + '</html>';
+    '<style>html,body{margin:0;width:320px;height:170px;overflow:clip}' +
+    '#ds5-receiver-design .ds-stage{padding:0!important}' +
+    '#ds5-receiver-design :is(.ds-simulator,#ds-map-controls){display:none!important}</style>' +
+    feedback.bootstrap + gyro + fragment + '</html>';
   const localPage = path.join(profile, 'device.html');
   await fs.writeFile(localPage, page);
   await request('Page.navigate', {url:pathToFileURL(localPage).href});
@@ -186,12 +236,91 @@ async function open() {
     };
     console.error('Opened',await evaluate(`(${start})(${JSON.stringify(startModel)})`));
   }
+  const startPage=process.env.DS5_CAPTURE_DIR?'home':(process.env.DS5_START_PAGE||'home');
+  if(startPage==='home'){
+    const active=await evaluate("document.querySelector('#ds-rail [aria-current=page]')?.dataset.page");
+    if(active!=='home')throw Error('Expected receiver home, got '+active);
+    console.error('Opened page home');
+  }
+  if(startPage && startPage!=='home') {
+    if(!['test','gyro'].includes(startPage)) throw Error('Unknown DS5_START_PAGE');
+    const go = page => {
+      document.querySelector('#ds-handle').click();
+      document.querySelector('#ds-rail [data-page="test"]').click();
+      if(page==='gyro')document.querySelector('#ds-map-gyro').click();
+      if(document.querySelector(page==='gyro'?'#ds-gyro':'#ds-input-map').hidden)throw Error('Page did not open: '+page);
+      document.activeElement?.blur();
+      return page;
+    };
+    console.error('Opened page',await evaluate(`(${go})(${JSON.stringify(startPage)})`));
+  }
   await evaluate(`new MutationObserver(()=>{if(!document.querySelector('#ds-feedback').hidden)window.dsFrameInvalidated('')})
     .observe(document.querySelector('#ds-feedback'),{subtree:true,childList:true,characterData:true,attributes:true})`);
-  await evaluate("for(const event of ['ds-controller-device','ds-controller-input'])document.addEventListener(event,()=>window.dsFrameInvalidated(''))");
+  await evaluate("for(const event of ['ds-controller-device','ds-controller-input','ds-gyro-frame'])document.addEventListener(event,()=>window.dsFrameInvalidated(''))");
+  await evaluate(`document.addEventListener('ds-drawer-motion', ({detail}) => {
+    window.dsFrameInvalidated(matchMedia('(prefers-reduced-motion: reduce)').matches ? '' : 'drawer:' + detail.duration);
+  });
+  document.addEventListener('load', e => {
+    if (e.target instanceof HTMLImageElement && e.target.closest('#ds-screen')) window.dsFrameInvalidated('');
+  }, true)`);
 }
 
-let dirty = false, drawing, settleTimer, lastFrame;
+let dirty = false, drawing, lastFrame, pendingFrame, writing;
+let drawerMoving = false, drawerRevision = 0, drawerTimer, drawerPulse, pulsePending = false;
+function wakeDrawerCompositor() {
+  if (!drawerMoving || stopping || pulsePending) return;
+  pulsePending = true;
+  const started = performance.now();
+  // Headless Chrome can stop reporting transform-only frames until a surface
+  // capture requests a new composite. Only the screencast sends LCD pixels.
+  request('Page.captureScreenshot', {format:'png', fromSurface:true,
+    clip:{x:0, y:0, width:WIDTH, height:HEIGHT, scale:1}})
+    .catch(fail).finally(() => {
+      pulsePending = false;
+      if (drawerMoving && !stopping) {
+        drawerPulse = setTimeout(wakeDrawerCompositor, Math.max(0, 40 - (performance.now() - started)));
+      }
+    });
+}
+function sampleDrawer(duration) {
+  // Chrome's compositor produces each intermediate CSS transform. Restarts
+  // extend the same stream, including reversals from a partially open rail.
+  if (!drawerMoving) {
+    drawerMoving = true;
+    request('Page.startScreencast', {format:'png', maxWidth:WIDTH, maxHeight:HEIGHT, everyNthFrame:1}).catch(fail);
+    wakeDrawerCompositor();
+  }
+  ++drawerRevision;
+  clearTimeout(drawerTimer);
+  drawerTimer = setTimeout(() => {
+    drawerMoving = false;
+    clearTimeout(drawerPulse);
+    request('Page.stopScreencast').catch(fail);
+    draw().catch(fail);
+  }, (Number.isFinite(duration) ? Math.max(0, Math.min(1000, duration)) : 220) + 40);
+}
+
+function sendFrame(packet) {
+  // The LVGL host reads via a pipe. If it stalls, retain only the newest
+  // complete LCD image instead of replaying stale animation frames later.
+  pendingFrame = packet;
+  if (!writing) writing = writeLatest().finally(() => {
+    writing = undefined;
+    if (pendingFrame && !stopping) sendFrame(pendingFrame).catch(fail);
+  });
+  return writing;
+}
+
+async function writeLatest() {
+  while (pendingFrame && !stopping) {
+    const packet = pendingFrame;
+    pendingFrame = undefined;
+    if (lastFrame && packet.equals(lastFrame)) continue;
+    await new Promise((resolve, reject) => process.stdout.write(packet, err => err ? reject(err) : resolve()));
+    lastFrame = packet;
+  }
+}
+
 function draw() {
   dirty = true;
   if (!drawing) drawing = flushFrames().finally(() => { drawing = undefined; });
@@ -201,13 +330,11 @@ function draw() {
 async function flushFrames() {
   while (dirty && !stopping) {
     dirty = false;
+    const revision = drawerRevision;
     const shot = await request('Page.captureScreenshot', {format: 'png', fromSurface: true,
       clip: {x: 0, y: 0, width: WIDTH, height: HEIGHT, scale: 1}});
     const packet = framebuffer(Buffer.from(shot.data, 'base64'));
-    if (!stopping && (!lastFrame || !packet.equals(lastFrame))) {
-      await new Promise((resolve, reject) => process.stdout.write(packet, err => err ? reject(err) : resolve()));
-      lastFrame = packet;
-    }
+    if (!stopping && !drawerMoving && revision === drawerRevision) await sendFrame(packet);
   }
 }
 
@@ -229,14 +356,78 @@ async function confirmDemoFrame() {
   await fs.writeFile(path.join(process.env.DS5_CAPTURE_DIR, '.input-ready'), description);
 }
 
+const rollKeys = {L1:'q', triangle:'e'};
+const heldRoll = new Set();
+// Capture-only rendezvous. The native SDL reader waits for this exact RGB565
+// buffer to arrive and be presented before reading its own window.
+async function confirmGalleryFrame(name) {
+  await evaluate("document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))");
+  while (drawerMoving && !stopping) await wait(20);
+  const state = await evaluate(`({
+    tab:document.querySelector('#ds-rail [aria-current=page]').dataset.page,
+    open:document.querySelector('#ds-handle').getAttribute('aria-expanded')==='true',
+    model:document.querySelector('.ds-pad-body').dataset.model,
+    gyro:!document.querySelector('#ds-gyro').hidden,
+    feedback:!document.querySelector('#ds-feedback').hidden,
+    mesh:!!window.dsGyroMeshView
+  })`);
+  if (name.startsWith('keys-')) {
+    const [,page,drawer] = name.split('-');
+    const actual = state.gyro ? 'gyro' : state.feedback ? 'feedback' : state.tab;
+    const contained = await evaluate(`(() => {
+      const lcd = document.querySelector('#ds-screen'), rect = lcd.getBoundingClientRect();
+      const focused = document.activeElement;
+      return rect.x === 0 && rect.y === 0 && scrollX === 0 && scrollY === 0 &&
+        (focused === document.body || focused === document.documentElement || lcd.contains(focused));
+    })()`);
+    if (actual !== page || state.open !== (drawer === 'open') || !contained) {
+      throw Error(name + ': shell input left the expected page or LCD focus ' + JSON.stringify(state));
+    }
+    console.error('Native input OK:', name);
+  } else {
+    const menu = name.startsWith('menu-');
+    const [model, angle] = menu ? [] : name.split('-');
+    const tab = ({home:'home',management:'pad',drawer:'pad',diagnostics:'diag','menu-open':'home','menu-pad':'pad','menu-test':'test','menu-close':'test'})[name] || 'test';
+    if (state.tab !== tab || state.open !== (name === 'drawer' || (menu && name !== 'menu-close')) ||
+        state.feedback !== (name === 'feedback') ||
+        state.gyro !== Boolean(angle && angle !== '2d') ||
+        (angle && state.model !== model) || (state.gyro && !state.mesh)) {
+      throw Error(name + ': unexpected gallery state ' + JSON.stringify(state));
+    }
+  }
+  await draw();
+  let hash = 2166136261;
+  for (const value of lastFrame.subarray(4)) hash = Math.imul(hash ^ value, 16777619);
+  const marker = path.join(process.env.DS5_GALLERY_DIR, '.' + name + '.ready');
+  await fs.writeFile(marker + '.tmp', String(hash >>> 0));
+  await fs.rename(marker + '.tmp', marker);
+}
+
 async function input(line) {
   if (stopping) return;
   if (line === 'QUIT') { await close(); return; }
+  if (process.env.DS5_GALLERY_DIR && /^GALLERY [a-z0-9-]+$/.test(line)) {
+    await confirmGalleryFrame(line.slice(8));
+    return;
+  }
   if (Object.hasOwn(keys, line)) {
-    const [key, keyCode] = keys[line], code = line === 'SPACE' ? 'Space' : key;
+    const probe = process.env.DS5_CAPTURE_DIR && !process.env.DS5_GALLERY_DIR && ['HOME','ESC','DOWN','UP'].includes(line);
+    const drawerState = () => evaluate("({open:document.querySelector('#ds-handle').getAttribute('aria-expanded')==='true',page:document.querySelector('#ds-rail [aria-current=page]').dataset.page})");
+    const before = probe ? await drawerState() : null;
+    const [key, keyCode] = keys[line], code = line === 'SPACE' ? 'Space' : line === 'M' ? 'KeyM' : key;
     for (const type of ['keyDown', 'keyUp']) {
       const text = type==='keyDown' && line==='ENTER' ? '\r' : type==='keyDown' && line==='SPACE' ? ' ' : undefined;
       await request('Input.dispatchKeyEvent', {type, key, code, text, unmodifiedText:text, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode});
+    }
+    if (before) {
+      const after=await drawerState();
+      if(line==='HOME' || (line==='ESC' && before.page!=='test')) {
+        if(after.open===before.open || after.page!==before.page) throw Error('Home did not toggle the current tab drawer');
+        console.error('Home',after.open?'opened':'closed',after.page);
+      } else if(['UP','DOWN'].includes(line) && !before.open) {
+        if(after.open || after.page!==before.page) throw Error('Closed drawer moved on an arrow key');
+        await fs.writeFile(path.join(process.env.DS5_CAPTURE_DIR,'.closed-nav-ready'),after.page);
+      }
     }
   } else {
     const click = /^X(\d+),(\d+)$/.exec(line);
@@ -248,8 +439,16 @@ async function input(line) {
         await request('Input.dispatchMouseEvent', {type, x: Number(click[1]), y: Number(click[2]), button: 'left', clickCount: 1});
       }
     } else if (press && padIds.has(press[1])) {
-      const detail = JSON.stringify({id: press[1], down: press[2] === '1'});
-      await evaluate("document.dispatchEvent(new CustomEvent('ds-preview-pad',{detail:" + detail + '}))');
+      const id=press[1],down=press[2]==='1',roll=rollKeys[id];
+      const gyroKey=roll && (heldRoll.has(id) || (down && await evaluate("document.querySelector('#ds-gyro')?.hidden===false")));
+      if(gyroKey) {
+        if(down) heldRoll.add(id); else heldRoll.delete(id);
+        const code=roll.toUpperCase().charCodeAt(0);
+        await request('Input.dispatchKeyEvent',{type:down?'keyDown':'keyUp', key:roll, code:'Key'+roll.toUpperCase(), windowsVirtualKeyCode:code,nativeVirtualKeyCode:code});
+      } else {
+        const detail=JSON.stringify({id,down});
+        await evaluate("document.dispatchEvent(new CustomEvent('ds-preview-pad',{detail:" + detail + '}))');
+      }
     } else if (stick || axis) {
       const values = stick ? [[stick[1] + 'X', Number(stick[2])], [stick[1] + 'Y', Number(stick[3])]]
                            : [[axis[1], Number(axis[2])]];
@@ -266,17 +465,15 @@ async function input(line) {
     } else return;
   }
   if (line === 'PAD circle 1' && process.env.DS5_CAPTURE_DIR) await confirmDemoFrame();
-  // Commit promptly, then sample the final frame after drawer animation.
-  draw().catch(fail);
-  clearTimeout(settleTimer);
-  settleTimer = setTimeout(() => draw().catch(fail), 160);
+  if (!drawerMoving) draw().catch(fail);
 }
 
 async function close(failed = false) {
   if (stopping) return;
   stopping = true;
   feedback.close();
-  clearTimeout(settleTimer);
+  clearTimeout(drawerTimer);
+  clearTimeout(drawerPulse);
   if (browser) {
     if (browser.exitCode === null && !browser.signalCode) browser.kill('SIGTERM');
     await Promise.race([childExited, wait(700)]);
