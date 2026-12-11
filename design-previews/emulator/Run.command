@@ -57,8 +57,12 @@ clang++ -std=c++17 -O2 -Wall -Wextra -dynamiclib -undefined dynamic_lookup -I"$s
 
 # Public macOS controller haptics run in an isolated helper with a bounded output lifetime.
 DS5_FEEDBACK="$work/feedback"
-clang -fobjc-arc -O2 -Wall -Wextra "$base/feedback.m" -framework Foundation -framework GameController -framework CoreHaptics -o "$DS5_FEEDBACK"
-export DS5_FEEDBACK
+if clang -fobjc-arc -O2 -Wall -Wextra "$base/feedback.m" -framework Foundation -framework GameController -framework CoreHaptics -o "$DS5_FEEDBACK"; then
+    export DS5_FEEDBACK
+else
+    unset DS5_FEEDBACK
+    echo 'This SDK cannot build the native feedback adapter. Starting the display with browser feedback support.' >&2
+fi
 
 if [ "$#" -eq 2 ]; then
     mkdir -p "$2" "$work/captures"
