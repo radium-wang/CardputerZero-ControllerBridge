@@ -12,9 +12,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 python3 packaging/build-deb.py build/controllerbridge
-python3 tests/package.py dist/ds5b_0.1.0-10_arm64.deb
-dpkg-deb -I dist/ds5b_0.1.0-10_arm64.deb
-dpkg-deb -c dist/ds5b_0.1.0-10_arm64.deb
+python3 tests/package.py dist/ds5b_0.1.0-11_arm64.deb
+dpkg-deb -I dist/ds5b_0.1.0-11_arm64.deb
+dpkg-deb -c dist/ds5b_0.1.0-11_arm64.deb
 ```
 
 CTest 检查音频帧处理。包信息的 `Architecture` 应为 `arm64`，文件清单应包含设备命令 `/usr/bin/ds5b`、桥接程序 `/usr/lib/ds5b/controllerbridge`、APPLaunch 菜单与图标，以及随包安装的 README 和许可证。[CMake 构建配置](../CMakeLists.txt) · [AppBuilder 元数据](../app-builder.json) · [Debian 打包脚本](../packaging/build-deb.py)

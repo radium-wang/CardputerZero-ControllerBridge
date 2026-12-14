@@ -1,6 +1,6 @@
 {
   "package_name": "ds5b",
-  "version": "0.1.0-10",
+  "version": "0.1.0-11",
   "app_name": "Controller Bridge",
   "bin_name": "controllerbridge",
   "description": "DualSense and DualSense Edge USB bridge for Cardputer Zero",
