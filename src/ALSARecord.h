@@ -16,11 +16,11 @@ public:
     ALSARecord& operator=(const ALSARecord&) = delete;
 
     bool init(const std::string& device_override);
-    bool init_encoder();
-    bool encode(const ds5_audio::SpeakerPcm& speaker, ds5_audio::SpeakerFrame& encoded);
     int run(std::stop_token stop);
 
 private:
+    bool init_encoder();
+    bool encode(const ds5_audio::SpeakerPcm& speaker, ds5_audio::SpeakerFrame& encoded);
     snd_pcm_t* pcm = nullptr;
     OpusEncoder* opus = nullptr;
     BTHID& bt;

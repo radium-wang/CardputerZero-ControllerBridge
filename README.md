@@ -6,11 +6,11 @@
 
 ## 安装、配对与启动
 
-1. **安装到 Cardputer Zero。** 将 [ARM64 预览包](https://github.com/radium-wang/CardputerZero-ControllerBridge/releases/download/v0.1.0-preview.5/cardputerzero-controllerbridge_0.1.0-5_arm64.deb) 复制到设备，在安装包所在目录运行以下命令。
+1. **安装到 Cardputer Zero。** 将 [ARM64 预览包](https://github.com/radium-wang/CardputerZero-ControllerBridge/releases/download/v0.1.0-preview.6/cardputerzero-controllerbridge_0.1.0-6_arm64.deb) 复制到设备，在安装包所在目录运行以下命令。
 
    ```sh
    dpkg --print-architecture
-   sudo apt install ./cardputerzero-controllerbridge_0.1.0-5_arm64.deb
+   sudo apt install ./cardputerzero-controllerbridge_0.1.0-6_arm64.deb
    ```
 
 2. **配对手柄。** 在 APPLaunch 主页打开 **Controller Bridge**，按 Enter 选择「配对手柄」。手柄关机后按住 PS + Create，等灯条快闪，搜索并确认手柄地址尾号。
@@ -23,7 +23,7 @@
 
 ### 反馈自检与已知限制
 
-- 先停止接收，保持手柄通过蓝牙连接。在自检页按 Tab，选择左或右握把，按 Enter 播放约 14 秒的《小星星》。旋律只送往所选握把的触觉声道。再按一次 Enter、切页或退出会停止。选择 L2 或 R2 可测试 4 秒阻力。
+- 先停止接收，保持手柄通过蓝牙连接。在自检页按 Tab，选择左或右握把，按 Enter 播放约 14 秒的《小星星》。从 0.1.0-6 开始，旋律通过双帧纯触觉报告送往所选握把，扬声器保持静音。再按一次 Enter、切页或退出会停止。选择 L2 或 R2 可测试 4 秒阻力。
 - 0.1.0-5 修复了 Mac 重新接入后 USB 扳机指令超时的问题。实测两次 USB 重新枚举，均收到右侧开启、左侧开启、两侧关闭的手柄回报。测试时请确认电脑使用 USB DualSense，避免同时通过蓝牙直连 Edge。网页显示按键输入不能证明扳机或触觉输出可用。
 - 使用有线网口、U 盘或键盘时，把 USB Switch 向下拨回 Host（主机）。两个档位均可通过 USB-C2 充电。
 

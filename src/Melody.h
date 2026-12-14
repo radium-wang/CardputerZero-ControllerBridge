@@ -8,9 +8,9 @@
 namespace twinkle {
 // One beat per character. A dash sustains the preceding note.
 inline constexpr std::string_view score = "1155665-4433221-5544332-5544332-1155665-4433221-";
-inline constexpr double hz[] = {0, 130.813, 146.832, 164.814, 174.614, 195.998, 220.0};
+inline constexpr double hz[] = {0, 130.81, 146.83, 164.81, 174.61, 196, 220};
 inline constexpr int rate = ds5_audio::usb_sample_rate / ds5_audio::haptics_ratio;
-inline constexpr int beat = rate * 3 / 10;
+inline constexpr int beat = 14 * 64;  // Whole double-frame packets, ~299 ms.
 inline constexpr int length = beat * score.size();
 
 inline int sample(int position) {
@@ -21,10 +21,10 @@ inline int sample(int position) {
     const int duration = index + 1 < static_cast<int>(score.size()) && score[index + 1] == '-'
         ? beat * 2 : beat;
     // Separate repeated notes and fade both edges to avoid clicks.
-    const int remaining = duration - offset - 95;
+    const int remaining = duration - offset - 102;
     if (remaining <= 0) return 0;
-    const double gain = std::min({1.0, offset / 36.0, remaining / 72.0});
-    return std::lround(55 * gain * std::sin(2 * std::numbers::pi * hz[score[index] - '0'] * offset / rate));
+    const double gain = std::min({1.0, offset / 38.0, remaining / 55.0});
+    return static_cast<int>(85 * gain * std::sin(2 * std::numbers::pi * hz[score[index] - '0'] * offset / rate));
 }
 
 inline ds5_audio::HapticsFrame frame(int position, int side) {

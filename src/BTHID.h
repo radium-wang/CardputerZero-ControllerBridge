@@ -27,6 +27,7 @@ public:
     int receive(InputReport& report);
     int send_state(std::span<const std::uint8_t> data);
     int send_audio(const ds5_audio::HapticsFrame& haptics, const ds5_audio::SpeakerFrame& speaker);
+    int send_haptics(const ds5_audio::HapticsFrame& first, const ds5_audio::HapticsFrame& second);
     int send_feature_report(std::span<std::uint8_t> report) const;
     std::vector<std::uint8_t> get_feature_report(std::uint8_t report_id,
                                                  std::size_t length) const;

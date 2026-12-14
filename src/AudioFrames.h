@@ -18,6 +18,17 @@ using HapticsFrame = std::array<std::uint8_t, 64>;
 using SpeakerFrame = std::array<std::uint8_t, 200>;
 using SpeakerPcm = std::array<std::int16_t, opus_frames * speaker_channels>;
 using AudioReport = std::array<std::uint8_t, 398>;
+using HapticsReport = std::array<std::uint8_t, 142>;
+
+// DS5Dongle's haptics-only transport. Two 32-sample stereo frames per
+// report, no Opus stream. send_output fills the sequence nibble and CRC.
+inline HapticsReport haptics_report(const HapticsFrame& first, const HapticsFrame& second,
+                                   std::uint8_t frame_counter) {
+    HapticsReport packet{0x32, 0, 0x91, 4, 0x66, 48, 48, frame_counter, 0xd2, 64};
+    std::copy(first.begin(), first.end(), packet.begin() + 10);
+    std::copy(second.begin(), second.end(), packet.begin() + 10 + first.size());
+    return packet;
+}
 
 inline HapticsFrame haptics_frame(const CaptureBlock& input) {
     HapticsFrame haptics;

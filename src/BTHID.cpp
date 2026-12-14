@@ -182,6 +182,12 @@ int BTHID::send_audio(const ds5_audio::HapticsFrame& haptics, const ds5_audio::S
     return send_output(packet);
 }
 
+int BTHID::send_haptics(const ds5_audio::HapticsFrame& first, const ds5_audio::HapticsFrame& second) {
+    auto packet = ds5_audio::haptics_report(first, second, audio_sequence);
+    audio_sequence += 2;
+    return send_output(packet);
+}
+
 int BTHID::send_feature_report(std::span<std::uint8_t> report) const {
     if (report.size() < 5 || report.size() > 64) {
         return -EINVAL;

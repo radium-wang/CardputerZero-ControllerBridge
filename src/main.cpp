@@ -237,29 +237,30 @@ constexpr std::array feature_reports{
 
 // Send only to the selected grip. Never bind USB or play through the speaker.
 int play_melody(BTHID& bt, int side) {
-    ALSARecord audio(bt);
-    ds5_audio::SpeakerFrame silence{};
-    if (!audio.init_encoder() || !audio.encode({}, silence)) return 1;
-    std::array<std::uint8_t, 47> state{};
-    state[0] = 2;  // Select audio haptics instead of legacy rumble.
-    if (bt.send_state(state) < 0) return 1;
+    const std::array<std::uint8_t, 47> neutral{};
+    if (bt.send_state(neutral) < 0) return 1;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     auto origin = Clock::now();
-    constexpr int samples = ds5_audio::HapticsFrame{}.size() / 2;
+    constexpr int samples = ds5_audio::HapticsFrame{}.size();
+    static_assert(twinkle::length % samples == 0);
     int sent = 0;
     for (int pos = 0; !stopping && pos < twinkle::length; pos += samples) {
         const auto due = origin + std::chrono::microseconds(pos * 1000000LL / twinkle::rate);
         std::this_thread::sleep_until(due);
         if (Clock::now() - due > std::chrono::milliseconds(12)) origin += Clock::now() - due;
-        const int status = bt.send_audio(twinkle::frame(pos, side), silence);
+        const int status = bt.send_haptics(twinkle::frame(pos, side),
+                                           twinkle::frame(pos + samples / 2, side));
         if (status < 0 && !temporary_bluetooth_error(status)) {
             std::cerr << "Haptics failed at sample " << pos << ": " << std::strerror(-status) << '\n';
             return 1;
         }
         if (status >= 0) ++sent;
     }
-    const int result = bt.send_audio({}, silence);
-    std::cout << "Haptics frames sent: " << sent << '\n';
-    return result >= 0 && sent ? 0 : 1;
+    if (!stopping) std::this_thread::sleep_until(origin +
+        std::chrono::microseconds(twinkle::length * 1000000LL / twinkle::rate));
+    const int result = bt.send_state(neutral);
+    std::cout << "Haptics packets sent: " << sent << '\n';
+    return result >= 0 && (stopping || sent == twinkle::length / samples) ? 0 : 1;
 }
 
 int run(const Options& options) {

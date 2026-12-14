@@ -1,6 +1,6 @@
 {
   "package_name": "cardputerzero-controllerbridge",
-  "version": "0.1.0-5",
+  "version": "0.1.0-6",
   "app_name": "Controller Bridge",
   "bin_name": "controllerbridge",
   "description": "DualSense and DualSense Edge USB bridge for Cardputer Zero",

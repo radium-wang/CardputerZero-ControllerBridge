@@ -14,7 +14,27 @@ int main() {
                 peak = std::max(peak, std::abs(value));
             }
         }
-        if (peak != 55 || twinkle::sample(twinkle::length - 1) != 0) return 1;
+        if (peak < 84 || peak > 85 || twinkle::sample(twinkle::length - 1) != 0) return 1;
+        static_assert(twinkle::length == 672 * 64);
+        // FNV-1a over the left-grip sequence verified on a real Edge,
+        // before the transport adds its rolling sequence nibble and CRC.
+        std::uint32_t digest = 2166136261u;
+        for (int pos = 0; pos < twinkle::length; pos += 64) {
+            const auto data = ds5_audio::haptics_report(twinkle::frame(pos, side),
+                                                       twinkle::frame(pos + 32, side), pos / 32);
+            for (auto byte : data) digest = (digest ^ byte) * 16777619u;
+            if (data.size() != 142 || data[0] != 0x32 || data[2] != 0x91 || data[3] != 4 ||
+                data[4] != 0x66 || data[5] != 48 || data[6] != 48 || data[7] != (pos / 32 % 256) ||
+                data[8] != 0xd2 || data[9] != 64) return 1;
+            for (int i = 0; i < 64; ++i) {
+                if (static_cast<int8_t>(data[10 + 2 * i + side]) != twinkle::sample(pos + i) ||
+                    data[10 + 2 * i + 1 - side]) return 1;
+            }
+        }
+        if (side == 0 && digest != 0x35617c05u) {
+            std::cerr << "Melody no longer matches the tested haptics sequence.\n";
+            return 1;
+        }
     }
     using namespace ds5_audio;
     CaptureBlock input{};

@@ -12,9 +12,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 python3 packaging/build-deb.py build/controllerbridge
-python3 tests/package.py dist/cardputerzero-controllerbridge_0.1.0-5_arm64.deb
-dpkg-deb -I dist/cardputerzero-controllerbridge_0.1.0-5_arm64.deb
-dpkg-deb -c dist/cardputerzero-controllerbridge_0.1.0-5_arm64.deb
+python3 tests/package.py dist/cardputerzero-controllerbridge_0.1.0-6_arm64.deb
+dpkg-deb -I dist/cardputerzero-controllerbridge_0.1.0-6_arm64.deb
+dpkg-deb -c dist/cardputerzero-controllerbridge_0.1.0-6_arm64.deb
 ```
 
 CTest 检查音频帧处理。包信息的 `Architecture` 应为 `arm64`，文件清单应包含设备命令 `/usr/bin/cardputerzero-controllerbridge`、桥接程序 `/usr/lib/cardputerzero-controllerbridge/controllerbridge`、APPLaunch 菜单与图标，以及随包安装的 README 和许可证。[CMake 构建配置](../CMakeLists.txt) · [AppBuilder 元数据](../app-builder.json) · [Debian 打包脚本](../packaging/build-deb.py)
@@ -39,7 +39,9 @@ sudo python3 tests/virtual_bridge.py build/controllerbridge
 
 ## 实机验证范围
 
-在 Zero 上临时运行 0.1.0-5 的 ARM64 程序，Edge 通过蓝牙连接 Zero，Mac 仅匹配 USB 设备 `054c:0ce6`。两次重新枚举后，向输出报告 `0x02` 依次写入右扳机阻力、左扳机阻力、复位，输入报告 `0x01` 的第 48 字节（从零计数）依次返回 `01 / 10 / 00`。左握把《小星星》自检发送了 1350 帧，未测量实际振幅。
+在 Zero 上临时运行 0.1.0-5 的 ARM64 程序，Edge 通过蓝牙连接 Zero，Mac 仅匹配 USB 设备 `054c:0ce6`。两次重新枚举后，向输出报告 `0x02` 依次写入右扳机阻力、左扳机阻力、复位，输入报告 `0x01` 的第 48 字节（从零计数）依次返回 `01 / 10 / 00`。
+
+0.1.0-6 的《小星星》握把自检采用 [DS5Dongle 的纯触觉双帧格式](https://github.com/awalol/DS5Dongle/blob/HEAD/src/audio.cpp)。每包 142 字节，报告编号为 `0x32`，包含两个 32 采样点的双声道帧。每拍 896 个采样点，全曲 48 拍，共 672 包。Edge 左握把实测时用加速度计观察到 48 拍的振动。模拟的按键输入和网页普通振动均不能替代触觉音频测试。
 
 旧版只缓存了四种特征报告。macOS 还请求了 `0x0B`，Linux 的 `f_hid` 在缓存未命中时最多等待 2500 ms。新版为 `0x0B` 和 `0x0C` 预置空数据，蓝牙配对由 Zero 管理。主循环处理 `POLLPRI`，为其他未缓存请求立即回复带报告编号的空数据，避免阻塞 USB 控制端点。参见 [Linux f_hid](https://github.com/torvalds/linux/blob/v6.18/drivers/usb/gadget/function/f_hid.c) 和 [Pico 2 W 版 DS5Dongle 的应答逻辑](https://github.com/awalol/DS5Dongle/blob/main/src/main.cpp)。
 
