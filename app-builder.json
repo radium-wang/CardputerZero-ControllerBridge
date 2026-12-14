@@ -20,7 +20,7 @@
     "icon": "packaging/ds5b.png",
     "license": "MIT",
     "author": { "github": "radium-wang", "display_name": "Radium Wang" },
-    "share_code": "CBRG",
+    "share_code": "DS5B",
     "permissions": {
       "camera": false,
       "microphone": false,
