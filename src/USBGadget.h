@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string>
+#include <sys/types.h>
 
 class USBGadget {
 public:
@@ -14,6 +15,9 @@ public:
     USBGadget(const USBGadget&) = delete;
     USBGadget& operator=(const USBGadget&) = delete;
     bool create(const std::string& udc = {});
+    bool prepare(uid_t user, const std::string& udc);
+    bool attach();
+    bool cleanup();
     void destroy();
     const std::string& hid_device() const { return hid_path; }
 
@@ -157,6 +161,7 @@ private:
         0xC0, // End Collection
     };
     bool configure(const std::string& udc);
+    bool lock(bool read_only);
     std::string hid_path;
     int lock_fd = -1;
     bool owns_gadget = false;

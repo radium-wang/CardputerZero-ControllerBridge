@@ -118,9 +118,13 @@ bool register_owner(int lock_fd) {
            || error("Cannot record gadget ownership in", lock_path);
 }
 
-bool recover_previous_owner(int lock_fd) {
+enum class ExistingGadget { Attach, Recover };
+
+bool handle_existing(int lock_fd, ExistingGadget action) {
+    const bool recover = action == ExistingGadget::Recover;
     struct stat st{};
-    if (lstat(bridge.c_str(), &st) != 0) return errno == ENOENT || error("Cannot inspect", bridge);
+    if (lstat(bridge.c_str(), &st) != 0)
+        return (recover && errno == ENOENT) || error("Cannot inspect", bridge);
     char marker[96];
     const auto n = pread(lock_fd, marker, sizeof(marker), 0);
     if (n < 0) return error("Cannot read", lock_path);
@@ -129,7 +133,7 @@ bool recover_previous_owner(int lock_fd) {
                   << " without this bridge's ownership record. It has been left in place.\n";
         return false;
     }
-    return remove_bridge();
+    return !recover || remove_bridge();
 }
 
 std::string find_hid_device() {
@@ -143,7 +147,7 @@ std::string find_hid_device() {
     const auto device = "/dev/hidg" + std::to_string(dev_minor);
     struct stat st{};
     for (int attempt = 0; attempt < 100; ++attempt) {
-        if (stat(device.c_str(), &st) == 0 && S_ISCHR(st.st_mode) &&
+        if (lstat(device.c_str(), &st) == 0 && S_ISCHR(st.st_mode) &&
             st.st_rdev == makedev(dev_major, dev_minor)) return device;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -154,6 +158,42 @@ std::string find_hid_device() {
 
 USBGadget::~USBGadget() { destroy(); }
 
+bool USBGadget::lock(bool read_only) {
+    if (lock_fd >= 0) return false;
+    const int flags = read_only ? O_RDONLY : O_CREAT | O_RDWR;
+    lock_fd = open(lock_path, flags | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (lock_fd < 0) return error("Cannot open", lock_path);
+    if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+        error("Cannot lock", lock_path);
+        destroy();
+        return false;
+    }
+    return true;
+}
+
+// The short setup hook grants access only to the new gadget endpoint.
+// configfs and the ownership record remain writable only by root.
+bool USBGadget::prepare(uid_t user, const std::string& requested) {
+    if (!user || user == static_cast<uid_t>(-1) || !create(requested)) return false;
+    int fd = open(hid_path.c_str(), O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return error("Cannot open", hid_path);
+    const bool ok = (fchown(fd, user, -1) == 0 || error("Cannot assign", hid_path)) &&
+                    (fchmod(lock_fd, 0644) == 0 || error("Cannot grant read access to", lock_path));
+    close(fd);
+    if (ok) owns_gadget = false;  // ExecStopPost releases it even on startup failure.
+    return ok;
+}
+
+bool USBGadget::attach() {
+    if (!lock(true) || !handle_existing(lock_fd, ExistingGadget::Attach)) return false;
+    hid_path = find_hid_device();
+    return !hid_path.empty();
+}
+
+bool USBGadget::cleanup() {
+    return lock(false) && handle_existing(lock_fd, ExistingGadget::Recover) && ftruncate(lock_fd, 0) == 0;
+}
+
 bool USBGadget::create(const std::string& requested) {
     if (owns_gadget) return true;
     if (!fs::is_directory(gadgets)) {
@@ -161,16 +201,10 @@ bool USBGadget::create(const std::string& requested) {
                   << ". Check configfs and the libcomposite driver.\n";
         return false;
     }
-    lock_fd = open(lock_path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (lock_fd < 0) return error("Cannot open", lock_path);
-    if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
-        error("Cannot lock", lock_path);
-        destroy();
-        return false;
-    }
+    if (!lock(false)) return false;
 
     try {
-        if (recover_previous_owner(lock_fd)) {
+        if (handle_existing(lock_fd, ExistingGadget::Recover)) {
             auto controller = choose_udc(requested);
             if (!controller.empty() && mkdir_one(bridge)) {
                 owns_gadget = true;
@@ -205,6 +239,7 @@ bool USBGadget::configure(const std::string& controller) {
 
     const std::string_view descriptor(reinterpret_cast<const char*>(desc_hid_report), sizeof(desc_hid_report));
     if (!mkdir_one(hid) || !write_attr(hid / "protocol", "0") || !write_attr(hid / "subclass", "0") ||
+        // Linux f_hid stalls SET_REPORT if an interrupt OUT endpoint is enabled.
         !write_attr(hid / "report_length", "64") || !write_attr(hid / "no_out_endpoint", "1") ||
         !write_attr(hid / "report_desc", descriptor))
         return false;

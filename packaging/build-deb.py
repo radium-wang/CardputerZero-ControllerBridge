@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from ui_assets import assets
 
 PACKAGING_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = PACKAGING_DIR.parent
@@ -31,24 +32,26 @@ def deb_tar(entries, timestamp):
     output = io.BytesIO()
     directories = {"."}
 
-    with gzip.GzipFile(fileobj=output, mode="wb", mtime=timestamp) as compressed:
-        with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
-            for path, contents, mode in entries:
-                parts = path.split("/")
-                for index in range(1, len(parts)):
-                    directory = "/".join(parts[:index])
-                    if directory not in directories:
-                        info = tarfile.TarInfo(f"./{directory}/")
-                        info.type = tarfile.DIRTYPE
-                        info.mode = 0o755
-                        info.mtime = timestamp
-                        archive.addfile(info)
-                        directories.add(directory)
-                info = tarfile.TarInfo(f"./{path}")
-                info.mode = mode
-                info.mtime = timestamp
-                info.size = len(contents)
-                archive.addfile(info, io.BytesIO(contents))
+    with (
+        gzip.GzipFile(fileobj=output, mode="wb", mtime=timestamp) as compressed,
+        tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as archive,
+    ):
+        for path, contents, mode in entries:
+            parts = path.split("/")
+            for index in range(1, len(parts)):
+                directory = "/".join(parts[:index])
+                if directory not in directories:
+                    info = tarfile.TarInfo(f"./{directory}/")
+                    info.type = tarfile.DIRTYPE
+                    info.mode = 0o755
+                    info.mtime = timestamp
+                    archive.addfile(info)
+                    directories.add(directory)
+            info = tarfile.TarInfo(f"./{path}")
+            info.mode = mode
+            info.mtime = timestamp
+            info.size = len(contents)
+            archive.addfile(info, io.BytesIO(contents))
     return output.getvalue()
 
 
@@ -63,10 +66,15 @@ def add_member(output, name, contents, timestamp):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="compiled controllerbridge for ARM64 Linux")
+    parser.add_argument(
+        "--renderer", type=Path, help="ARM64 render.so (defaults to the binary directory)"
+    )
     parser.add_argument("--output-dir", type=Path, default=PROJECT_DIR / "dist")
     args = parser.parse_args()
     try:
         validate_binary(args.binary)
+        renderer = args.renderer or args.binary.with_name("render.so")
+        validate_binary(renderer)
         timestamp = int(os.environ.get("SOURCE_DATE_EPOCH", "0"))
     except (OSError, ValueError) as error:
         parser.error(str(error))
@@ -76,16 +84,36 @@ def main():
     manifest = json.loads((PROJECT_DIR / "app-builder.json").read_text(encoding="utf-8"))
     package = manifest["package_name"]
     version = manifest["version"]
+    rules = f"70-{package}.rules"
     files = [
         (f"usr/bin/{package}", (PACKAGING_DIR / package).read_bytes(), 0o755),
         (f"usr/lib/{package}/controllerbridge", args.binary.read_bytes(), 0o755),
-        (f"usr/share/APPLaunch/applications/{package}.desktop",
-         (PACKAGING_DIR / f"{package}.desktop").read_bytes(), 0o644),
-        (f"usr/share/APPLaunch/share/images/{package}.png",
-         (PACKAGING_DIR / f"{package}.png").read_bytes(), 0o644),
+        (
+            f"usr/share/APPLaunch/applications/{package}.desktop",
+            (PACKAGING_DIR / f"{package}.desktop").read_bytes(),
+            0o644,
+        ),
+        (
+            f"usr/share/APPLaunch/share/images/{package}.png",
+            (PACKAGING_DIR / f"{package}.png").read_bytes(),
+            0o644,
+        ),
         (f"usr/share/doc/{package}/README.md", (PROJECT_DIR / "README.md").read_bytes(), 0o644),
         (f"usr/share/doc/{package}/copyright", (PROJECT_DIR / "LICENSE").read_bytes(), 0o644),
     ]
+    files.append((f"usr/lib/{package}/render.so", renderer.read_bytes(), 0o644))
+    files.append((f"usr/lib/udev/rules.d/{rules}", (PACKAGING_DIR / rules).read_bytes(), 0o644))
+    for name in ("applaunch.py", "display.py", "hardware.py", "askpass.py"):
+        files.append(
+            (
+                f"usr/lib/{package}/{name}",
+                (PROJECT_DIR / "device" / name).read_bytes(),
+                0o755 if name in ("applaunch.py", "askpass.py") else 0o644,
+            )
+        )
+    for name, contents in assets(PROJECT_DIR):
+        directory = "share/doc" if name in ("ASSETS.md", "font-license.txt") else "lib"
+        files.append((f"usr/{directory}/{package}/{name}", contents, 0o644))
     installed_size = sum((len(contents) + 1023) // 1024 for _, contents, _ in files)
     control = f"""Package: {package}
 Version: {version}
@@ -94,12 +122,12 @@ Maintainer: Radium Wang <249038647+radium-wang@users.noreply.github.com>
 Section: utils
 Priority: optional
 Installed-Size: {installed_size}
-Depends: libc6 (>= 2.34), libstdc++6 (>= 14), libgcc-s1 (>= 3.0), libasound2t64 (>= 1.0.16), libopus0 (>= 1.1), bluez, kmod, systemd, sudo
-Description: {manifest['description']}
- Pair a Bluetooth DualSense with the device, then present its input and
+Depends: libc6 (>= 2.34), libstdc++6 (>= 14), libgcc-s1 (>= 3.0), libasound2t64 (>= 1.0.16), libopus0 (>= 1.1), bluez, kmod, systemd (>= 257), udev, sudo, python3, python3-dbus, python3-pil, fonts-droid-fallback
+Description: {manifest["description"]}
+ Pair a DualSense or DualSense Edge via Bluetooth, then present input and
  supported feedback as a wired USB controller on the attached host.
- Includes an APPLaunch terminal menu and administrative bridge controls.
-""".encode("utf-8")
+ Includes an APPLaunch LCD interface and administrative bridge controls.
+""".encode()
     control_files = [
         ("control", control, 0o644),
         ("prerm", (PACKAGING_DIR / "prerm").read_bytes(), 0o755),

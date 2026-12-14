@@ -2,7 +2,7 @@
 Type=Application
 Name=Controller Bridge
 Comment=Connect a Bluetooth DualSense to a USB host
-Exec=/usr/bin/cardputerzero-controllerbridge
+Exec=/usr/lib/cardputerzero-controllerbridge/applaunch.py
 Icon=share/images/cardputerzero-controllerbridge.png
-Terminal=true
+Terminal=false
 Sysplause=false

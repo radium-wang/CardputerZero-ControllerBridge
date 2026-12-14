@@ -66,6 +66,12 @@ bool ALSARecord::init(const std::string& device_override) {
         return false;
     }
 
+    std::cout << "USB playback capture ready on " << device << '\n';
+    return init_encoder();
+}
+
+bool ALSARecord::init_encoder() {
+    int status;
     opus = opus_encoder_create(ds5_audio::usb_sample_rate, ds5_audio::speaker_channels, OPUS_APPLICATION_RESTRICTED_LOWDELAY,
                                &status);
     if (status == OPUS_OK) {
@@ -78,8 +84,12 @@ bool ALSARecord::init(const std::string& device_override) {
         std::cerr << "Cannot set up the Opus audio encoder: " << opus_strerror(status) << '\n';
         return false;
     }
-    std::cout << "USB playback capture ready on " << device << '\n';
     return true;
+}
+
+bool ALSARecord::encode(const ds5_audio::SpeakerPcm& speaker, ds5_audio::SpeakerFrame& encoded) {
+    return opus_encode(opus, speaker.data(), ds5_audio::opus_frames, encoded.data(), encoded.size())
+           == static_cast<int>(encoded.size());
 }
 
 int ALSARecord::run(std::stop_token stop) {
@@ -121,9 +131,8 @@ int ALSARecord::run(std::stop_token stop) {
 
         const auto speaker = ds5_audio::speaker_frame(input);
         ds5_audio::SpeakerFrame encoded{};
-        const int bytes = opus_encode(opus, speaker.data(), ds5_audio::opus_frames, encoded.data(), encoded.size());
-        if (bytes <= 0) {
-            std::cerr << "Opus audio encoding failed: " << opus_strerror(bytes) << '\n';
+        if (!encode(speaker, encoded)) {
+            std::cerr << "Cannot encode a complete Opus audio frame.\n";
             return -EIO;
         }
 

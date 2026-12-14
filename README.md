@@ -2,28 +2,38 @@
 
 用 Cardputer Zero 把一支蓝牙 DualSense 接到电脑。手柄通过蓝牙连接 Cardputer Zero，Cardputer Zero 通过 USB-C2 向电脑呈现有线 DualSense。接收器把按键、摇杆和触摸输入送到电脑，把兼容游戏的自适应扳机指令和触觉音频传回手柄。
 
-**设备安装包是预览版。** 适用于 Raspberry Pi CM0 版 Cardputer Zero、Debian 13（Trixie）ARM64 和标准 DualSense（`054c:0ce6`），通过 APPLaunch 终端菜单操作。双向报告已在 ARM64 Linux 虚拟环境验证，板载蓝牙、实际 USB-C2 音频及游戏振感仍待实机联调。DualSense Edge、Switch 手柄、麦克风回传和 ESP32 版 Cardputer / Cardputer-Adv 均不在此安装包的支持范围。
+**设备安装包是预览版。** 适用于 Raspberry Pi CM0 版 Cardputer Zero、Debian 13（Trixie）ARM64、标准 DualSense（`054c:0ce6`）和 DualSense Edge（`054c:0df2`），通过 APPLaunch 主页的像素界面操作。双向报告已在 ARM64 Linux 虚拟环境验证，Edge 已在 Zero 上验证蓝牙配对、输入和校准报告。Mac 已通过 USB-C2 识别有线 DualSense 和四声道音频输出。实际游戏的触觉和扳机兼容性仍在测试。Edge 在电脑端使用标准 DualSense 的 USB 接口，专属配置文件编辑未适配。Switch 手柄、麦克风回传和 ESP32 版 Cardputer / Cardputer-Adv 均不在此安装包的支持范围。
 
 ## 安装、配对与启动
 
-1. **安装到 Cardputer Zero。** 从预览发行下载 `cardputerzero-controllerbridge_0.1.0-2_arm64.deb` 并复制到设备。在设备上确认架构为 `arm64`，然后从安装包所在目录运行以下命令。[下载 v0.1.0-preview.2](https://github.com/radium-wang/CardputerZero-ControllerBridge/releases/tag/v0.1.0-preview.2)
+1. **安装到 Cardputer Zero。** 将 [ARM64 预览包](https://github.com/radium-wang/CardputerZero-ControllerBridge/releases/download/v0.1.0-preview.5/cardputerzero-controllerbridge_0.1.0-5_arm64.deb) 复制到设备，在安装包所在目录运行以下命令。
 
    ```sh
    dpkg --print-architecture
-   sudo apt install ./cardputerzero-controllerbridge_0.1.0-2_arm64.deb
+   sudo apt install ./cardputerzero-controllerbridge_0.1.0-5_arm64.deb
    ```
 
-2. **配对手柄。** 从 APPLaunch 打开 **Controller Bridge**，输入 `2` 并按 Enter。拔掉手柄 USB 线并关机，长按 **PS + Create** 直到灯条闪烁。在 `bluetoothctl` 中扫描、配对并确认 `Connected: yes`。[蓝牙配对命令](#蓝牙配对命令) · [Sony 配对说明](https://www.playstation.com/zh-hans-cn/support/hardware/pair-dualsense-controller-bluetooth/)
+2. **配对手柄。** 在 APPLaunch 主页打开 **Controller Bridge**，按 Enter 选择「配对手柄」。手柄关机后按住 PS + Create，等灯条快闪，搜索并确认手柄地址尾号。
 
-3. **连接电脑。** 将机身左侧 **USB Switch** 拨到 **Slave**，用 USB 数据线把机身右侧的 **USB-C2** 接到电脑。此模式会断开板载 USB Hub 和有线网口。在设备本机或 Wi-Fi SSH 中运行 `ls /sys/class/udc`，确认有设备控制器。若目录为空或 ADB 正占用接口，请先准备 USB-C2。[准备 USB-C2](#准备-usb-c2) · [M5Stack 接口说明](https://docs.m5stack.com/zh_CN/compute/cardputerzero/usage)
+3. **连接电脑。** 将机身左侧 **USB Switch** 向上拨到 **Slave（外设）**，用 USB 数据线把机身右侧的 **USB-C2** 接到电脑。此模式会断开板载 USB Hub 和有线网口。在设备本机或 Wi-Fi SSH 中运行 `ls /sys/class/udc`，确认有设备控制器。若目录为空或 ADB 正占用接口，请先准备 USB-C2。[准备 USB-C2](#准备-usb-c2) · [M5Stack 接口说明](https://docs.m5stack.com/zh_CN/compute/cardputerzero/usage)
 
-4. **启动接收器。** 回到菜单，输入 `3` 并按 Enter，按提示输入 sudo 密码。先在电脑上检查按键和摇杆，再用支持原生 DualSense 的游戏测试扳机和触觉。菜单中 `1` 查状态、`5` 查日志、`4` 停止桥接。`Q` 退出菜单，已启动的桥接会继续运行。[设备菜单截图](packaging/screenshots/menu-preview.png)
+4. **启动接收器。** 在首页选「启动接收」，按 Enter 确认。需要管理员确认时，在 Zero 上输入本机密码并按 Enter。短按 Esc 或 Home 展开页签，上下立即切页，再按同一键收起。自检页按 Tab 切换反馈，M 打开陀螺仪，Enter 回正。长按 Esc 或按 Q 退出界面。停止接收须在首页单独确认。
+
+接收器由用户手动启停，退出界面后仍可转发。启动和停止时，短时管理员操作负责创建和回收本应用的 USB 设备。转发进程以启动者的普通账户运行。安装不会启用开机自启，也不会在 Linux 桌面创建快捷方式。
+
+### 反馈自检与已知限制
+
+- 先停止接收，保持手柄通过蓝牙连接。在自检页按 Tab，选择左或右握把，按 Enter 播放约 14 秒的《小星星》。旋律只送往所选握把的触觉声道。再按一次 Enter、切页或退出会停止。选择 L2 或 R2 可测试 4 秒阻力。
+- 0.1.0-5 修复了 Mac 重新接入后 USB 扳机指令超时的问题。实测两次 USB 重新枚举，均收到右侧开启、左侧开启、两侧关闭的手柄回报。测试时请确认电脑使用 USB DualSense，避免同时通过蓝牙直连 Edge。网页显示按键输入不能证明扳机或触觉输出可用。
+- 使用有线网口、U 盘或键盘时，把 USB Switch 向下拨回 Host（主机）。两个档位均可通过 USB-C2 充电。
 
 ## 接收器界面预览
 
 [![接收器首页、手柄管理、振动与扳机、连接诊断，以及四款手柄的按键自检和 DualSense 姿态视图](docs/screenshots/gallery/overview.png)](docs/screenshots/gallery/overview.png)
 
-这些画面截自 Apple Silicon Mac 上的 CardputerZero 模拟器。首行依次为接收器首页、手柄管理、振动与扳机、连接诊断。第二排展示四款手柄的按键自检，第三排展示初代灰 DualSense 转动时的四个视角。[查看各型号原图](docs/screenshots/) · [页签切换动图](docs/screenshots/gallery/menu.png)
+[查看 Zero 实机截图和内存测量](docs/screenshots/zero/)
+
+上方拼图截自 Apple Silicon Mac 上的 CardputerZero 模拟器。首行依次为接收器首页、手柄管理、振动与扳机、连接诊断。第二排展示四款手柄的按键自检，第三排展示初代灰 DualSense 转动时的四个视角。[查看各型号原图](docs/screenshots/) · [页签切换动图](docs/screenshots/gallery/menu.png)
 
 在 Mac 上双击 `simulator/emulator/Run.command` 可启动图形预览。短按 Esc 或 Home 打开页签，上下移动即切页。在自检页按 Tab 测反馈、按 M 看姿态。[启动脚本](simulator/emulator/Run.command) · [运行说明](simulator/emulator/README.md)
 
@@ -31,7 +41,7 @@
 
 ### 蓝牙配对命令
 
-菜单 `2` 和终端命令 `cardputerzero-controllerbridge pair` 都会打开 `bluetoothctl`。输入以下命令，把 `XX:XX:XX:XX:XX:XX` 换成扫描到的 DualSense 或 Wireless Controller 地址。
+终端命令 `cardputerzero-controllerbridge pair` 会打开 `bluetoothctl`。用扫描到的手柄地址替换下面的示例地址。
 
 ```text
 power on
@@ -81,7 +91,7 @@ cardputerzero-controllerbridge logs
 cardputerzero-controllerbridge stop
 ```
 
-接收器自动选择手柄、ALSA PCM 和 USB 设备控制器。排查时可以给 `start` 传 `--hidraw PATH`、`--alsa PCM`、`--udc NAME`。停止菜单启动的进程后，也可用 `sudo /usr/lib/cardputerzero-controllerbridge/controllerbridge` 前台运行，按 Ctrl+C 停止。
+接收器自动选择手柄、ALSA PCM 和 USB 设备控制器。排查时可以给 `start` 传 `--hidraw PATH`、`--alsa PCM`、`--udc NAME`。可用 `/usr/lib/cardputerzero-controllerbridge/controllerbridge --probe` 单独检查蓝牙输入，不改动 USB。
 
 内核需支持 USB gadget、UAC2 和带有 `GADGET_HID_WRITE_GET_REPORT` 的 `f_hid`。若日志提示 `Cannot register USB feature reports`，请检查内核版本和 HID gadget 驱动。本节安装后也可离线查阅，路径为 `/usr/share/doc/cardputerzero-controllerbridge/README.md`。
 
@@ -89,6 +99,7 @@ cardputerzero-controllerbridge stop
 
 | 目录 | 内容 |
 | --- | --- |
+| [device/](device/) | 真机像素界面、键盘、蓝牙与 3D 绘制 |
 | [src/](src/) | Linux 接收器，处理手柄蓝牙报告、USB gadget 和触觉音频 |
 | [packaging/](packaging/) | APPLaunch 菜单、图标和 ARM64 Debian 打包脚本 |
 | [tests/](tests/) | 音频帧、USB 枚举和蓝牙双向报告测试 |

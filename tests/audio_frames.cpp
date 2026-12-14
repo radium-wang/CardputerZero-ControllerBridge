@@ -1,8 +1,21 @@
 #include "../src/AudioFrames.h"
+#include "../src/Melody.h"
 
 #include <iostream>
 
 int main() {
+    for (int side : {0, 1}) {
+        int peak = 0;
+        for (int pos = 0; pos < twinkle::length; pos += 32) {
+            const auto frame = twinkle::frame(pos, side);
+            for (int i = 0; i < 32; ++i) {
+                const auto value = static_cast<int8_t>(frame[2 * i + side]);
+                if (frame[2 * i + 1 - side] || value != twinkle::sample(pos + i)) return 1;
+                peak = std::max(peak, std::abs(value));
+            }
+        }
+        if (peak != 55 || twinkle::sample(twinkle::length - 1) != 0) return 1;
+    }
     using namespace ds5_audio;
     CaptureBlock input{};
     for (int frame = 0; frame < capture_frames; ++frame) {

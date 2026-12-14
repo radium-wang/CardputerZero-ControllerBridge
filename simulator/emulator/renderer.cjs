@@ -215,6 +215,8 @@ async function open() {
     '<style>html,body{margin:0;width:320px;height:170px;overflow:clip}' +
     '#ds5-receiver-design .ds-stage{padding:0!important}' +
     '#ds5-receiver-design :is(.ds-simulator,#ds-map-controls){display:none!important}</style>' +
+    // Keep scripted captures independent of controllers already paired to this Mac.
+    (process.env.DS5_CAPTURE_DIR ? '<script>Object.defineProperty(navigator,"getGamepads",{value:()=>[]})</script>' : '') +
     feedback.bootstrap + gyro + fragment + '</html>';
   const localPage = path.join(profile, 'device.html');
   await fs.writeFile(localPage, page);

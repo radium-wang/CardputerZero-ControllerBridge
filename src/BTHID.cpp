@@ -47,7 +47,7 @@ std::array<std::uint8_t, 4> checksum(std::uint8_t header,
     };
 }
 
-int open_dualsense(const std::string& path, bool& found_edge) {
+int open_dualsense(const std::string& path) {
     const int candidate = open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (candidate < 0) {
         return -errno;
@@ -58,11 +58,7 @@ int open_dualsense(const std::string& path, bool& found_edge) {
     if (ioctl(candidate, HIDIOCGRAWINFO, &info) < 0) {
         error = errno;
     } else if (info.bustype != BUS_BLUETOOTH || info.vendor != sony_vendor ||
-               info.product != dualsense_product) {
-        if (info.bustype == BUS_BLUETOOTH && info.vendor == sony_vendor &&
-            info.product == edge_product) {
-            found_edge = true;
-        }
+               (info.product != dualsense_product && info.product != edge_product)) {
         error = ENODEV;
     }
 
@@ -81,12 +77,11 @@ BTHID::~BTHID() {
 }
 
 bool BTHID::init(const std::string& requested_path) {
-    bool found_edge = false;
     std::string selected;
     if (!requested_path.empty()) {
-        fd = open_dualsense(requested_path, found_edge);
-        if (fd < 0 && !found_edge) {
-            std::cerr << requested_path << " is not an accessible Bluetooth DualSense (054c:0ce6): "
+        fd = open_dualsense(requested_path);
+        if (fd < 0) {
+            std::cerr << requested_path << " is not an accessible Bluetooth DualSense (054c:0ce6 or 054c:0df2): "
                       << std::strerror(-fd) << '\n';
             return false;
         }
@@ -97,7 +92,7 @@ bool BTHID::init(const std::string& requested_path) {
         const std::filesystem::directory_iterator end;
         for (; !error && device != end; device.increment(error)) {
             const auto path = (std::filesystem::path("/dev") / device->path().filename()).string();
-            const int candidate = open_dualsense(path, found_edge);
+            const int candidate = open_dualsense(path);
             if (candidate < 0) {
                 continue;
             }
@@ -113,11 +108,7 @@ bool BTHID::init(const std::string& requested_path) {
     }
 
     if (fd < 0) {
-        if (found_edge) {
-            std::cerr << "DualSense Edge detected. This bridge supports the standard DualSense only.\n";
-        } else {
-            std::cerr << "No Bluetooth DualSense (054c:0ce6) found. Pair and connect it to Linux first.\n";
-        }
+        std::cerr << "No Bluetooth DualSense or DualSense Edge found. Pair and connect it first.\n";
         return false;
     }
     std::cout << "Bluetooth DualSense opened at " << selected << '\n';

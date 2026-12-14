@@ -1,5 +1,6 @@
 #include "ALSARecord.h"
 #include "BTHID.h"
+#include "Melody.h"
 #include "USBGadget.h"
 #include "USBHID.h"
 
@@ -7,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <csignal>
 #include <cstddef>
@@ -29,6 +31,8 @@ struct Options {
     std::string hidraw;
     std::string alsa;
     std::string udc;
+    std::string melody;
+    bool probe = false;
 };
 
 using Clock = std::chrono::steady_clock;
@@ -41,19 +45,25 @@ void request_stop(int) {
 }
 
 void print_usage(std::ostream& output) {
-    output << "Usage: controllerbridge [--hidraw PATH] [--alsa PCM] [--udc NAME]\n"
-              "Connect one standard DualSense to Linux over Bluetooth first.\n"
+    output << "Usage: controllerbridge [--probe | --melody left|right] [--hidraw PATH] [--alsa PCM] [--udc NAME]\n"
+              "Connect a DualSense or DualSense Edge over Bluetooth. USB uses the standard DualSense profile.\n"
               "Without overrides, the bridge selects the controller, UAC2 capture PCM, "
               "and USB device controller automatically.\n"
-              "Run as root and press Ctrl-C to stop.\n";
+              "Use cardputerzero-controllerbridge start for the non-root relay.\n";
 }
 
 bool parse_options(int argc, char** argv, Options& options) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
         std::string* value;
+        if (option == "--probe") {
+            options.probe = true;
+            continue;
+        }
         if (option == "--hidraw") {
             value = &options.hidraw;
+        } else if (option == "--melody") {
+            value = &options.melody;
         } else if (option == "--alsa") {
             value = &options.alsa;
         } else if (option == "--udc") {
@@ -69,7 +79,8 @@ bool parse_options(int argc, char** argv, Options& options) {
         }
         *value = argv[i];
     }
-    return true;
+    return options.melody.empty() || (!options.probe &&
+           (options.melody == "left" || options.melody == "right"));
 }
 
 bool notify_ready() {
@@ -138,7 +149,7 @@ bool forward_host_output(BTHID& bt, USBHID& usb, std::vector<std::uint8_t> repor
 bool relay_reports(BTHID& bt, USBHID& usb, const std::atomic<int>& audio_status) {
     std::array<pollfd, 2> watched{{
         {bt.get_fd(), POLLIN, 0},
-        {usb.get_fd(), POLLIN, 0}
+        {usb.get_fd(), POLLIN | POLLPRI, 0}
     }};
     BTHID::InputReport latest{};
     latest[0] = 0x01;
@@ -182,6 +193,16 @@ bool relay_reports(BTHID& bt, USBHID& usb, const std::atomic<int>& audio_status)
             std::cerr << "USB HID gadget endpoint is no longer available.\n";
             return false;
         }
+        // f_hid signals a cache miss with POLLPRI, independently of OUT
+        // reports. Never leave EP0 waiting for a Bluetooth round trip.
+        if (watched[1].revents & POLLPRI) {
+            const int id = usb.pending_report_id();
+            if (id < 0 || usb.set_get_report(id, {static_cast<std::uint8_t>(id)}) < 0) {
+                std::cerr << "Cannot complete USB GET_REPORT.\n";
+                return false;
+            }
+            std::cerr << "USB GET_REPORT fallback for ID 0x" << std::hex << id << std::dec << '\n';
+        }
         if (watched[0].revents & POLLIN) {
             for (int reports = 0; reports < 32; ++reports) {
                 const int status = bt.receive(latest);
@@ -214,12 +235,40 @@ constexpr std::array feature_reports{
     FeatureReport{0x22, 64, false}  // Hardware information.
 };
 
+// Send only to the selected grip. Never bind USB or play through the speaker.
+int play_melody(BTHID& bt, int side) {
+    ALSARecord audio(bt);
+    ds5_audio::SpeakerFrame silence{};
+    if (!audio.init_encoder() || !audio.encode({}, silence)) return 1;
+    std::array<std::uint8_t, 47> state{};
+    state[0] = 2;  // Select audio haptics instead of legacy rumble.
+    if (bt.send_state(state) < 0) return 1;
+    auto origin = Clock::now();
+    constexpr int samples = ds5_audio::HapticsFrame{}.size() / 2;
+    int sent = 0;
+    for (int pos = 0; !stopping && pos < twinkle::length; pos += samples) {
+        const auto due = origin + std::chrono::microseconds(pos * 1000000LL / twinkle::rate);
+        std::this_thread::sleep_until(due);
+        if (Clock::now() - due > std::chrono::milliseconds(12)) origin += Clock::now() - due;
+        const int status = bt.send_audio(twinkle::frame(pos, side), silence);
+        if (status < 0 && !temporary_bluetooth_error(status)) {
+            std::cerr << "Haptics failed at sample " << pos << ": " << std::strerror(-status) << '\n';
+            return 1;
+        }
+        if (status >= 0) ++sent;
+    }
+    const int result = bt.send_audio({}, silence);
+    std::cout << "Haptics frames sent: " << sent << '\n';
+    return result >= 0 && sent ? 0 : 1;
+}
+
 int run(const Options& options) {
     BTHID bt;
     if (!bt.init(options.hidraw)) {
         return 1;
     }
 
+    if (!options.melody.empty()) return play_melody(bt, options.melody == "right" ? 1 : 0);
     std::array<std::vector<std::uint8_t>, feature_reports.size()> cached_reports;
     for (std::size_t i = 0; i < feature_reports.size(); ++i) {
         const auto [id, size, required] = feature_reports[i];
@@ -234,12 +283,41 @@ int run(const Options& options) {
         }
     }
 
+    if (options.probe) {
+        // Probe only the local input path. Do not create a gadget or send any effects.
+        BTHID::InputReport input{};
+        pollfd fd{bt.get_fd(), POLLIN, 0};
+        const auto deadline = Clock::now() + std::chrono::seconds(3);
+        while (!stopping && Clock::now() < deadline) {
+            if (poll(&fd, 1, 100) <= 0) continue;
+            const int status = bt.receive(input);
+            if (status < 0) break;
+            if (status == 1 && input.front() == 0x01) {
+                std::cout << "Pairing, firmware, calibration and Bluetooth input validated. USB unchanged.\n";
+                return 0;
+            }
+        }
+        std::cerr << "No valid Bluetooth input report.\n";
+        return 1;
+    }
+
     // Close the PCM and HID handles before USBGadget unbinds the device.
     USBGadget gadget;
     USBHID usb;
     ALSARecord recorder(bt);
-    if (!gadget.create(options.udc) || usb.init(gadget.hid_device()) != 0) {
+    const bool ready = geteuid() == 0 ? gadget.create(options.udc) : gadget.attach();
+    if (!ready || usb.init(gadget.hid_device()) != 0) {
         return 1;
+    }
+    // macOS requests the 41-byte pairing features on a wired connection.
+    // Pairing belongs to Zero. Return empty bodies, never the radio's keys.
+    for (const std::uint8_t id : {0x0b, 0x0c}) {
+        std::vector<std::uint8_t> reply(42);
+        reply[0] = id;
+        if (usb.set_get_report(id, reply) < 0) {
+            std::cerr << "Cannot register USB pairing feature response.\n";
+            return 1;
+        }
     }
     for (const auto& report : cached_reports) {
         if (!report.empty() && usb.set_get_report(report.front(), report) < 0) {
@@ -278,6 +356,7 @@ int run(const Options& options) {
 
     std::array<std::uint8_t, 47> neutral_output{};
     neutral_output[0] = 0x0f;  // Clear legacy rumble and both adaptive triggers.
+    neutral_output[10] = neutral_output[21] = 0x05;  // Release both adaptive triggers explicitly.
     neutral_output[38] = 0x04;  // Clear rumble on firmware using the newer mode.
     bt.send_state(neutral_output);
     return success && audio_status.load() == 0 ? 0 : 1;
@@ -285,6 +364,19 @@ int run(const Options& options) {
 } // namespace
 
 int main(int argc, char** argv) {
+    // The two systemd hooks never open Bluetooth, parse reports or run the relay.
+    if (geteuid() == 0 && argc == 2 && std::string_view(argv[1]) == "--release-usb") {
+        return USBGadget{}.cleanup() ? 0 : 1;
+    }
+    if (geteuid() == 0 && (argc == 3 || argc == 4) && std::string_view(argv[1]) == "--prepare-usb") {
+        uid_t uid{};
+        const std::string_view value(argv[2]);
+        const auto end = value.data() + value.size();
+        const auto result = std::from_chars(value.data(), end, uid);
+        if (result.ec != std::errc{} || result.ptr != end || uid == 0 || uid == static_cast<uid_t>(-1))
+            return 2;
+        return USBGadget{}.prepare(uid, argc == 4 ? argv[3] : "") ? 0 : 1;
+    }
     if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
         print_usage(std::cout);
         return 0;
@@ -293,10 +385,6 @@ int main(int argc, char** argv) {
     if (!parse_options(argc, argv, options)) {
         print_usage(std::cerr);
         return 2;
-    }
-    if (geteuid() != 0) {
-        std::cerr << "Root privileges are required for the USB gadget and Bluetooth HID endpoint.\n";
-        return 1;
     }
 
     // Do not restart a blocking Bluetooth feature ioctl after a stop signal.

@@ -1,14 +1,22 @@
 {
   "package_name": "cardputerzero-controllerbridge",
-  "version": "0.1.0-2",
+  "version": "0.1.0-5",
   "app_name": "Controller Bridge",
   "bin_name": "controllerbridge",
-  "description": "Bluetooth DualSense to USB bridge for Cardputer Zero",
+  "description": "DualSense and DualSense Edge USB bridge for Cardputer Zero",
   "store": {
-    "summary": "Connect a Bluetooth DualSense to a USB host with Cardputer Zero.",
-    "description": "Pair a DualSense with Cardputer Zero and expose it as a USB controller. The APPLaunch terminal menu provides pairing, status, start, stop and bridge logs. Starting the bridge requires administrator permission for Linux USB gadget configuration.",
+    "summary": "Bridge a Bluetooth DualSense or DualSense Edge to USB with Cardputer Zero.",
+    "description": "Pair a DualSense or DualSense Edge in APPLaunch. Connect USB-C2 in Slave mode to present a standard wired DualSense. Check buttons, sticks, controller motion and feedback on the LCD. Starting and stopping require administrator approval for USB setup and cleanup. The relay runs as the invoking user until stopped or disconnected. Game compatibility and haptics are still being tested.",
     "categories": ["System Tools", "Hardware & IoT"],
-    "screenshots": ["packaging/screenshots/menu-preview.png"],
+    "source_repo": "https://github.com/radium-wang/CardputerZero-ControllerBridge",
+    "screenshots": [
+      "packaging/screenshots/receiver.png",
+      "docs/screenshots/zero/installed-manage.png",
+      "docs/screenshots/zero/installed-test.png",
+      "docs/screenshots/zero/installed-feedback.png",
+      "docs/screenshots/zero/installed-gyro.png",
+      "docs/screenshots/zero/installed-diag.png"
+    ],
     "icon": "packaging/cardputerzero-controllerbridge.png",
     "license": "MIT",
     "author": { "github": "radium-wang", "display_name": "Radium Wang" },
@@ -25,7 +33,7 @@
     "locales": {
       "zh-CN": {
         "title": "手柄桥接器",
-        "summary": "用 Cardputer Zero 把蓝牙 DualSense 手柄接入 USB 主机。"
+        "summary": "用 Cardputer Zero 将蓝牙 DualSense 或 DualSense Edge 桥接为有线 DualSense。"
       }
     }
   }

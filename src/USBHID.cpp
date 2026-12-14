@@ -23,6 +23,9 @@ struct usb_hidg_report {
 };
 #define GADGET_HID_WRITE_GET_REPORT _IOW('g', 0x42, struct usb_hidg_report)
 #endif
+#ifndef GADGET_HID_READ_GET_REPORT_ID
+#define GADGET_HID_READ_GET_REPORT_ID _IOR('g', 0x41, uint8_t)
+#endif
 static_assert(sizeof(usb_hidg_report) == 72);
 
 USBHID::~USBHID() {
@@ -54,6 +57,15 @@ std::vector<uint8_t> USBHID::recv() const {
     if (size <= 0) return {};
     data.resize(static_cast<size_t>(size));
     return data;
+}
+
+int USBHID::pending_report_id() const {
+    uint8_t id{};
+    int rc;
+    do {
+        rc = ioctl(fd, GADGET_HID_READ_GET_REPORT_ID, &id);
+    } while (rc < 0 && errno == EINTR);
+    return rc < 0 ? -errno : id;
 }
 
 ssize_t USBHID::set_get_report(uint8_t report_id, const std::vector<uint8_t>& data) const {

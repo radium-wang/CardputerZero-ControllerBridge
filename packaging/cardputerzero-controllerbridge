@@ -14,7 +14,7 @@ Usage: cardputerzero-controllerbridge [start|stop|status|pair|logs|help]
   logs                    Show recent bridge messages with sudo
   help                    Show this message
 
-Run without a command from a terminal to open the menu.
+Open Controller Bridge from the APPLaunch home screen.
 EOF
 }
 
@@ -44,6 +44,25 @@ status_bridge() {
 }
 
 start_bridge() {
+    # APPLaunch calls this via sudo. A terminal may call it directly.
+    uid=$(id -u) || return 1
+    if [ "$uid" = 0 ]; then uid=${SUDO_UID-}; fi
+    case "$uid" in
+        ''|0|*[!0-9]*) echo 'Start the receiver from a normal user account.' >&2; return 1 ;;
+    esac
+    # Only a literal controller name may enter the privileged setup command.
+    udc=
+    previous=
+    for arg in "$@"; do
+        if [ "$previous" = --udc ]; then
+            case "$arg" in
+                ''|-*|*[!A-Za-z0-9._:-]*) echo 'Invalid USB controller name.' >&2; return 2 ;;
+            esac
+            udc=$arg
+        fi
+        previous=$arg
+    done
+    if [ "$previous" = --udc ]; then echo 'Missing USB controller name.' >&2; return 2; fi
     state=$(bridge_state) || return 1
     case "$state" in
         active|reloading|activating|deactivating) status_bridge; return ;;
@@ -65,6 +84,9 @@ start_bridge() {
         fi
     fi
     if admin /usr/bin/systemd-run --unit="$unit" --collect --quiet \
+        --uid="$uid" --expand-environment=no --property=NoNewPrivileges=yes \
+        --property="ExecStartPre=!$bridge --prepare-usb $uid${udc:+ $udc}" \
+        --property="ExecStopPost=!$bridge --release-usb" \
         --property=Type=notify --property=NotifyAccess=main \
         --property=TimeoutStartSec=25s --property=TimeoutStopSec=15s -- "$bridge" "$@"; then
         status_bridge
@@ -112,32 +134,9 @@ show_logs() {
     admin /usr/bin/journalctl --no-pager --unit="$unit" -n 25
 }
 
-menu() {
-    while true; do
-        cat <<'EOF'
-
-Controller Bridge
-1  Status       2  Pair controller
-3  Start        4  Stop
-5  Logs         Q  Back
-EOF
-        printf '> '
-        IFS= read -r choice || return 0
-        case "$choice" in
-            1) status_bridge ;;
-            2) pair_controller ;;
-            3) start_bridge ;;
-            4) stop_bridge ;;
-            5) show_logs ;;
-            q|Q) return 0 ;;
-            *) printf '%s\n' 'Enter 1-5 or Q.' ;;
-        esac
-    done
-}
-
 case "${1-}" in
     '')
-        if [ -t 0 ] && [ -t 1 ]; then menu; else usage; fi ;;
+        usage ;;
     start) shift; start_bridge "$@" ;;
     stop) stop_bridge ;;
     status) status_bridge ;;

@@ -8,6 +8,7 @@ URBs with -EXDEV, so the default audio stimulus goes through snd-aloop. Pass
 import argparse
 import contextlib
 import ctypes
+import fcntl
 import math
 import os
 from pathlib import Path
@@ -169,6 +170,17 @@ def usb_loopback():
 
 
 def verify_wire(device, usb, outputs):
+    # Reproduce macOS querying the wired pairing features before sending
+    # output. A missed f_hid request otherwise holds EP0 for 2.5 seconds.
+    for report_id, length in ((0x0b, 42), (0x0c, 42), (0x21, 5)):
+        data = bytearray(length)
+        data[0] = report_id
+        began = time.monotonic()
+        hid_get_feature = 0xc0004807 | (length << 16)  # HIDIOCGFEATURE on arm64
+        assert fcntl.ioctl(usb, hid_get_feature, data) == length
+        assert time.monotonic() - began < 1, f"GET_REPORT {report_id:#x} held EP0"
+        assert data == bytes([report_id]) + bytes(length - 1)
+
     sample = bytearray(78)
     sample[0:2] = b"\x31\x00"
     sample[2:9] = bytes.fromhex("d3 82 81 80 08 04 73")

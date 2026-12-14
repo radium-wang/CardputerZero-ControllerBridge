@@ -1,0 +1,3 @@
+# Only the Sony devices used by the self-test, for the active local seat.
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", KERNELS=="000[35]:054C:0CE6.*", TAG+="uaccess"
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", KERNELS=="000[35]:054C:0DF2.*", TAG+="uaccess"
