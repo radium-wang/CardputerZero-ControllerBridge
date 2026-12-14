@@ -29,6 +29,11 @@ shiftmap.update({chr(92): "|", chr(96): "~"})
 def prompt():
     if os.isatty(1):
         return 1
+    owner = os.getenv("DS5B_OWNER_PID")
+    try:
+        owner_fd = os.pidfd_open(int(owner)) if owner else None
+    except (OSError, ValueError):
+        return 1
     secret = bytearray()
     deadline = time.monotonic() + 60
     shift = caps = False
@@ -47,7 +52,9 @@ def prompt():
                 ui.hints([("Enter", "确认"), ("Esc", "取消")], 10)
                 lcd.seek(0)
                 lcd.write(pack(ui.image))
-                if not select.select([keyboard], [], [], max(0, deadline - time.monotonic()))[0]:
+                inputs = [keyboard] if owner_fd is None else [keyboard, owner_fd]
+                ready = select.select(inputs, [], [], max(0, deadline - time.monotonic()))[0]
+                if not ready or owner_fd in ready:
                     break
                 for _, _, kind, key, value in event.iter_unpack(
                     os.read(keyboard.fileno(), event.size * 16)
@@ -77,6 +84,8 @@ def prompt():
                         secret.append(ord(ch))
         return 1
     finally:
+        if owner_fd is not None:
+            os.close(owner_fd)
         secret[:] = bytes(len(secret))
 
 

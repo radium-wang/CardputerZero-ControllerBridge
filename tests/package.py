@@ -56,12 +56,21 @@ assert files[rules][0].count(b'TAG+="uaccess"') == 2
 desktop = files[f"{menu}applications/{pkg}.desktop"][0].decode().splitlines()
 assert f"Exec=/{app}applaunch.py" in desktop and "Terminal=false" in desktop
 assert f"Icon=share/images/{pkg}.png" in desktop
+assert f"Name={manifest['app_name']}" in desktop
+assert f"bridge=/{app}controllerbridge".encode() in files[cli][0]
+assert f'CLI = "/{cli}"'.encode() in files[app + "hardware.py"][0]
+for script in (files[cli], files[app + "hardware.py"], control["prerm"]):
+    assert f"{pkg}.service".encode() in script[0]
+assert f"/run/{pkg}.lock".encode() in files[app + "controllerbridge"][0]
 for path in (cli, app + "controllerbridge", app + "applaunch.py", app + "askpass.py"):
     assert files[path][1] == 0o755
 for name in ("controllerbridge", "render.so"):
     content = files[app + name][0]
     assert content[:7] == b"\x7fELF\x02\x01\x01" and struct.unpack_from("<H", content, 18)[0] == 183
 assert b'--uid="$uid"' in files[cli][0] and b"NoNewPrivileges=yes" in files[cli][0]
+assert b"DS5B_OWNER_PID" in files[app + "controllerbridge"][0]
+assert b'--wait --setenv="DS5B_OWNER_PID=$$"' in files[cli][0]
+assert b'--setenv="DS5B_OWNER_PID=$app_pid"' in files[cli][0]
 for name in ("copyright", "ASSETS.md", "font-license.txt"):
     assert files[f"usr/share/doc/{pkg}/{name}"][0]
 

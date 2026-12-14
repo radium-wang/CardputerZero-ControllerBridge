@@ -290,7 +290,7 @@ def verify_audio(outputs, pcm):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", nargs="?", default="/usr/lib/cardputerzero-controllerbridge/controllerbridge")
+    parser.add_argument("binary", nargs="?", default="/usr/lib/ds5b/controllerbridge")
     parser.add_argument("--usb-audio", action="store_true", help="require USB/IP isochronous sample delivery")
     args = parser.parse_args()
     if (UDC / "device/driver").resolve().name != "usbip-vudc" or not VHCI.is_dir():

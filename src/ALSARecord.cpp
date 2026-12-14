@@ -2,11 +2,14 @@
 #include "ALSARecord.h"
 
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <iostream>
+#include <optional>
+#include <thread>
 
 namespace {
-std::string find_gadget_pcm() {
+std::optional<std::string> find_gadget_pcm() {
     std::string device;
     int card = -1;
     while (snd_card_next(&card) >= 0 && card >= 0) {
@@ -23,14 +26,10 @@ std::string find_gadget_pcm() {
         if (is_gadget) {
             if (!device.empty()) {
                 std::cerr << "Multiple UAC2 gadget ALSA cards found. Select one with --alsa PCM.\n";
-                return {};
+                return std::nullopt;
             }
             device = control_device + ",0";
         }
-    }
-    if (device.empty()) {
-        std::cerr << "UAC2 gadget ALSA capture card not found. Check snd-usb-audio gadget support "
-                     "or select a capture PCM with --alsa PCM.\n";
     }
     return device;
 }
@@ -47,12 +46,27 @@ ALSARecord::~ALSARecord() {
 }
 
 bool ALSARecord::init(const std::string& device_override) {
-    const auto device = device_override.empty() ? find_gadget_pcm() : device_override;
+    // The HID node can be ready before udev grants access to the UAC2
+    // control and capture nodes. Retry discovery only for transient errors.
+    std::string device = device_override;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    int status;
+    for (;;) {
+        if (device_override.empty()) {
+            auto found = find_gadget_pcm();
+            if (!found) return false;  // Multiple gadgets, never guess.
+            device = *found;
+        }
+        status = device.empty() ? -ENOENT :
+            snd_pcm_open(&pcm, device.c_str(), SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK);
+        if (!device_override.empty() || (status != -ENOENT && status != -ENODEV && status != -EACCES) ||
+            std::chrono::steady_clock::now() >= deadline) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
     if (device.empty()) {
+        std::cerr << "UAC2 capture card unavailable after 2 seconds. Check permissions or --alsa PCM.\n";
         return false;
     }
-
-    int status = snd_pcm_open(&pcm, device.c_str(), SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK);
     if (status >= 0) {
         status = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
                                     ds5_audio::input_channels, ds5_audio::usb_sample_rate, 0, 40000);

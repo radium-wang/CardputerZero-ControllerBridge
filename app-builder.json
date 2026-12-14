@@ -1,12 +1,12 @@
 {
-  "package_name": "cardputerzero-controllerbridge",
-  "version": "0.1.0-6",
+  "package_name": "ds5b",
+  "version": "0.1.0-10",
   "app_name": "Controller Bridge",
   "bin_name": "controllerbridge",
   "description": "DualSense and DualSense Edge USB bridge for Cardputer Zero",
   "store": {
     "summary": "Bridge a Bluetooth DualSense or DualSense Edge to USB with Cardputer Zero.",
-    "description": "Pair a DualSense or DualSense Edge in APPLaunch. Connect USB-C2 in Slave mode to present a standard wired DualSense. Check buttons, sticks, controller motion and feedback on the LCD. Starting and stopping require administrator approval for USB setup and cleanup. The relay runs as the invoking user until stopped or disconnected. Game compatibility and haptics are still being tested.",
+    "description": "Pair a DualSense or DualSense Edge in APPLaunch. Connect USB-C2 in Slave mode to present a standard wired DualSense. Check buttons, sticks, controller motion and feedback on the LCD. Starting and stopping require administrator approval for USB setup and cleanup. When the app opens with a connected controller and USB-C2 available, it starts a temporary relay as the invoking user. Closing the app ends the relay and releases USB-C2. Game compatibility and haptics are still being tested.",
     "categories": ["System Tools", "Hardware & IoT"],
     "source_repo": "https://github.com/radium-wang/CardputerZero-ControllerBridge",
     "screenshots": [
@@ -17,7 +17,7 @@
       "docs/screenshots/zero/installed-gyro.png",
       "docs/screenshots/zero/installed-diag.png"
     ],
-    "icon": "packaging/cardputerzero-controllerbridge.png",
+    "icon": "packaging/ds5b.png",
     "license": "MIT",
     "author": { "github": "radium-wang", "display_name": "Radium Wang" },
     "share_code": "CBRG",

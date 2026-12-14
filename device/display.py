@@ -22,6 +22,11 @@ THEMES = [
     ("自检", "#123a32", "#a2edc1", "#2b6650", "#5b7e7a"),
     ("诊断", "#40294e", "#e7c2ff", "#6a467c", "#73708f"),
 ]
+FEEDBACK_ROWS = (
+    (("left", "左握把"), ("right", "右握把"), ("both", "同时振动")),
+    (("L2", "L2"), ("R2", "R2")),
+    ((None, "停止测试"),),
+)
 INK = "#fff5de"
 DARK = "#15271f"
 
@@ -232,12 +237,14 @@ class Screen:
         self.image.paste(art, (0, 17), art)
         self.hints([("Enter", "回正"), ("Esc", "退出")])
 
-    def feedback(self, focus, note):
-        for j, labels in enumerate([("握把振动", "左握把", "右握把"), ("扳机阻力", "L2", "R2")]):
+    def feedback(self, row, focus, note):
+        for j, title in enumerate(("握把振动", "扳机阻力")):
             y = 32 + j * 29
-            self.text(10, y + 12, labels[0], self.sub)
-            for i in range(2):
-                self.button(177 + i * 59, y, labels[i + 1], focus == 2 * j + i, 54)
-        self.text(10, 101, note or ("小星星 · 再按一次停止" if focus < 2 else "选择一项测试"))
-        self.button(10, 122, "停止", focus == 4)
+            self.text(10, y + 12, title, self.sub)
+            choices = FEEDBACK_ROWS[j]
+            step = 222 // len(choices)
+            for i, (_, label) in enumerate(choices):
+                self.button(82 + i * step, y, label, (j, i) == (row, focus), step - 6)
+        self.text(10, 101, note or ("小星星 · 再按一次停止" if row == 0 else "选择一项测试"))
+        self.button(10, 122, FEEDBACK_ROWS[2][0][1], row == 2)
         self.hints([("↑↓←→", "选择"), ("Enter", "确认"), ("Tab", "按键自检"), ("Esc", "页签")])

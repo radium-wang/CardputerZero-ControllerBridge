@@ -5,13 +5,15 @@ import os
 import re
 import struct
 import subprocess
+import threading
 import zlib
 from pathlib import Path
 
-CLI = "/usr/bin/cardputerzero-controllerbridge"
+CLI = "/usr/bin/ds5b"
 BT = "/usr/bin/bluetoothctl"
-UNIT = "cardputerzero-controllerbridge.service"
+UNIT = "ds5b.service"
 NAMES = {"ds5": "DualSense", "edge": "DualSense Edge", "joycon": "Joy-Con", "pro": "Switch Pro"}
+GRIPS = ("left", "right", "both")
 IDS = {
     ("054C", "0CE6"): "ds5",
     ("054C", "0DF2"): "edge",
@@ -21,15 +23,47 @@ IDS = {
 }
 
 
-def run(*cmd, timeout=6):
-    return subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=timeout,
-        env={**os.environ, "LC_ALL": "C"},
-    ).stdout.strip()
+# Only one worker is scheduled at a time. Cancel any live Bluetooth scan or
+# connection attempt before the UI returns to APPLaunch.
+_lock = threading.Lock()
+_closing = False
+_command = None
+
+
+def cancel_commands():
+    global _closing
+    with _lock:
+        _closing = True
+        if _command is not None:
+            _command.terminate()
+
+
+def run(*cmd, timeout=6, **env):
+    global _command
+    with _lock:
+        if _closing:
+            raise OSError("Application closing")
+        _command = child = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "LC_ALL": "C", **env},
+        )
+    try:
+        with child:
+            try:
+                output, _ = child.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, cmd)
+            return output.strip()
+    finally:
+        with _lock:
+            _command = None
 
 
 def read(path):
@@ -125,13 +159,12 @@ def command(action, addr=None):
         if not devices().get(addr, (None, False, False))[2]:
             run(BT, "connect", addr, timeout=15)
     elif action in ("start", "stop"):
-        subprocess.run(
-            ["/usr/bin/sudo", "-A", "--", CLI, action],
-            check=True,
+        args = ("start-app", str(os.getpid())) if action == "start" else ("stop",)
+        run(
+            "/usr/bin/sudo", "-A", "--", CLI, *args,
             timeout=100,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            env={**os.environ, "SUDO_ASKPASS": str(Path(__file__).resolve().with_name("askpass.py"))},
+            SUDO_ASKPASS=str(Path(__file__).resolve().with_name("askpass.py")),
+            DS5B_OWNER_PID=str(os.getpid()),
         )
     elif action != "status":
         raise ValueError(action)
@@ -278,7 +311,7 @@ class Pad:
                 return
         if self.fd is None or self.model not in ("ds5", "edge"):
             raise OSError("No DualSense")
-        if which in (0, 1):
+        if which in GRIPS:
             if not self.bt:
                 raise OSError("Bluetooth required for haptics")
             if self.effect is not None:
@@ -287,11 +320,12 @@ class Pad:
                 [
                     str(Path(__file__).resolve().with_name("controllerbridge")),
                     "--melody",
-                    ("left", "right")[which],
+                    which,
                     "--hidraw",
                     self.path,
                 ],
                 stdin=subprocess.DEVNULL,
+                env={**os.environ, "DS5B_OWNER_PID": str(os.getpid())},
             )
             self.effect = which
             return
@@ -299,7 +333,7 @@ class Pad:
         p[0] = 12  # Only update the two adaptive triggers.
         # Feedback on zones 2..9 at strength 5/8. Each zone uses three bits.
         force = sum(4 << (3 * zone) for zone in range(2, 10))
-        for index, offset in ((2, 21), (3, 10)):
+        for index, offset in (("L2", 21), ("R2", 10)):
             p[offset : offset + 7] = (
                 struct.pack("<BHI", 0x21, 0x3FC, force) if which == index else bytes([5]) + bytes(6)
             )

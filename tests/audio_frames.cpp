@@ -4,35 +4,33 @@
 #include <iostream>
 
 int main() {
-    for (int side : {0, 1}) {
-        int peak = 0;
-        for (int pos = 0; pos < twinkle::length; pos += 32) {
-            const auto frame = twinkle::frame(pos, side);
-            for (int i = 0; i < 32; ++i) {
-                const auto value = static_cast<int8_t>(frame[2 * i + side]);
-                if (frame[2 * i + 1 - side] || value != twinkle::sample(pos + i)) return 1;
-                peak = std::max(peak, std::abs(value));
-            }
-        }
-        if (peak < 84 || peak > 85 || twinkle::sample(twinkle::length - 1) != 0) return 1;
-        static_assert(twinkle::length == 672 * 64);
-        // FNV-1a over the left-grip sequence verified on a real Edge,
-        // before the transport adds its rolling sequence nibble and CRC.
+    using twinkle::Grip;
+    static_assert(twinkle::length == 672 * 64);
+    static_assert(twinkle::amplitude == 127.5);
+    for (Grip grip : {Grip::left, Grip::right, Grip::both}) {
+        int low = 0, high = 0;
+        // FNV-1a reference over all double-frame reports, before transport CRC.
         std::uint32_t digest = 2166136261u;
         for (int pos = 0; pos < twinkle::length; pos += 64) {
-            const auto data = ds5_audio::haptics_report(twinkle::frame(pos, side),
-                                                       twinkle::frame(pos + 32, side), pos / 32);
+            const auto data = ds5_audio::haptics_report(twinkle::frame(pos, grip),
+                                                       twinkle::frame(pos + 32, grip), pos / 32);
             for (auto byte : data) digest = (digest ^ byte) * 16777619u;
             if (data.size() != 142 || data[0] != 0x32 || data[2] != 0x91 || data[3] != 4 ||
                 data[4] != 0x66 || data[5] != 48 || data[6] != 48 || data[7] != (pos / 32 % 256) ||
                 data[8] != 0xd2 || data[9] != 64) return 1;
             for (int i = 0; i < 64; ++i) {
-                if (static_cast<int8_t>(data[10 + 2 * i + side]) != twinkle::sample(pos + i) ||
-                    data[10 + 2 * i + 1 - side]) return 1;
+                const int value = twinkle::sample(pos + i);
+                low = std::min(low, value);
+                high = std::max(high, value);
+                if (static_cast<int8_t>(data[10 + 2 * i]) != (grip == Grip::right ? 0 : value) ||
+                    static_cast<int8_t>(data[11 + 2 * i]) != (grip == Grip::left ? 0 : value)) return 1;
             }
         }
-        if (side == 0 && digest != 0x35617c05u) {
-            std::cerr << "Melody no longer matches the tested haptics sequence.\n";
+        if (low != -127 || high != 127 || twinkle::sample(twinkle::length - 1) != 0) return 1;
+        const auto expected = grip == Grip::left ? 0xec8653b5u :
+                              grip == Grip::right ? 0x3a763465u : 0x973ec9c1u;
+        if (digest != expected) {
+            std::cerr << "Melody no longer matches the reference haptics sequence.\n";
             return 1;
         }
     }

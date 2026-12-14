@@ -23,6 +23,7 @@
 
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -45,11 +46,11 @@ void request_stop(int) {
 }
 
 void print_usage(std::ostream& output) {
-    output << "Usage: controllerbridge [--probe | --melody left|right] [--hidraw PATH] [--alsa PCM] [--udc NAME]\n"
+    output << "Usage: controllerbridge [--probe | --melody left|right|both] [--hidraw PATH] [--alsa PCM] [--udc NAME]\n"
               "Connect a DualSense or DualSense Edge over Bluetooth. USB uses the standard DualSense profile.\n"
               "Without overrides, the bridge selects the controller, UAC2 capture PCM, "
               "and USB device controller automatically.\n"
-              "Use cardputerzero-controllerbridge start for the non-root relay.\n";
+              "Use ds5b start for the non-root relay.\n";
 }
 
 bool parse_options(int argc, char** argv, Options& options) {
@@ -80,7 +81,7 @@ bool parse_options(int argc, char** argv, Options& options) {
         *value = argv[i];
     }
     return options.melody.empty() || (!options.probe &&
-           (options.melody == "left" || options.melody == "right"));
+           (options.melody == "left" || options.melody == "right" || options.melody == "both"));
 }
 
 bool notify_ready() {
@@ -146,10 +147,19 @@ bool forward_host_output(BTHID& bt, USBHID& usb, std::vector<std::uint8_t> repor
     return true;
 }
 
-bool relay_reports(BTHID& bt, USBHID& usb, const std::atomic<int>& audio_status) {
-    std::array<pollfd, 2> watched{{
+// The transient unit is launched by systemd, not by the UI directly. A pidfd
+// stays bound to the original application even if Linux reuses its PID.
+bool owner_exited(int fd) {
+    if (fd < 0) return false;
+    pollfd owner{fd, POLLIN, 0};
+    return poll(&owner, 1, 0) != 0;
+}
+
+bool relay_reports(BTHID& bt, USBHID& usb, const std::atomic<int>& audio_status, int owner) {
+    std::array<pollfd, 3> watched{{
         {bt.get_fd(), POLLIN, 0},
-        {usb.get_fd(), POLLIN | POLLPRI, 0}
+        {usb.get_fd(), POLLIN | POLLPRI, 0},
+        {owner, POLLIN, 0}
     }};
     BTHID::InputReport latest{};
     latest[0] = 0x01;
@@ -185,6 +195,7 @@ bool relay_reports(BTHID& bt, USBHID& usb, const std::atomic<int>& audio_status)
             return false;
         }
 
+        if (watched[2].revents) return true;
         if (watched[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             std::cerr << "Bluetooth controller disconnected. Reconnect it and restart the bridge.\n";
             return false;
@@ -203,6 +214,7 @@ bool relay_reports(BTHID& bt, USBHID& usb, const std::atomic<int>& audio_status)
             }
             std::cerr << "USB GET_REPORT fallback for ID 0x" << std::hex << id << std::dec << '\n';
         }
+        if (watched[2].revents) return true;
         if (watched[0].revents & POLLIN) {
             for (int reports = 0; reports < 32; ++reports) {
                 const int status = bt.receive(latest);
@@ -235,8 +247,8 @@ constexpr std::array feature_reports{
     FeatureReport{0x22, 64, false}  // Hardware information.
 };
 
-// Send only to the selected grip. Never bind USB or play through the speaker.
-int play_melody(BTHID& bt, int side) {
+// Send to the selected grip(s). Never bind USB or play through the speaker.
+int play_melody(BTHID& bt, twinkle::Grip grip, int owner) {
     const std::array<std::uint8_t, 47> neutral{};
     if (bt.send_state(neutral) < 0) return 1;
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -248,8 +260,9 @@ int play_melody(BTHID& bt, int side) {
         const auto due = origin + std::chrono::microseconds(pos * 1000000LL / twinkle::rate);
         std::this_thread::sleep_until(due);
         if (Clock::now() - due > std::chrono::milliseconds(12)) origin += Clock::now() - due;
-        const int status = bt.send_haptics(twinkle::frame(pos, side),
-                                           twinkle::frame(pos + samples / 2, side));
+        if (owner_exited(owner)) { stopping.store(true); break; }
+        const int status = bt.send_haptics(twinkle::frame(pos, grip),
+                                           twinkle::frame(pos + samples / 2, grip));
         if (status < 0 && !temporary_bluetooth_error(status)) {
             std::cerr << "Haptics failed at sample " << pos << ": " << std::strerror(-status) << '\n';
             return 1;
@@ -263,18 +276,20 @@ int play_melody(BTHID& bt, int side) {
     return result >= 0 && (stopping || sent == twinkle::length / samples) ? 0 : 1;
 }
 
-int run(const Options& options) {
+int run(const Options& options, int owner) {
     BTHID bt;
     if (!bt.init(options.hidraw)) {
         return 1;
     }
 
-    if (!options.melody.empty()) return play_melody(bt, options.melody == "right" ? 1 : 0);
+    if (options.melody == "both") return play_melody(bt, twinkle::Grip::both, owner);
+    if (options.melody == "left") return play_melody(bt, twinkle::Grip::left, owner);
+    if (options.melody == "right") return play_melody(bt, twinkle::Grip::right, owner);
     std::array<std::vector<std::uint8_t>, feature_reports.size()> cached_reports;
     for (std::size_t i = 0; i < feature_reports.size(); ++i) {
         const auto [id, size, required] = feature_reports[i];
         cached_reports[i] = bt.get_feature_report(id, size);
-        if (stopping.load(std::memory_order_relaxed)) {
+        if (stopping.load(std::memory_order_relaxed) || owner_exited(owner)) {
             return 0;
         }
         if (required && cached_reports[i].empty()) {
@@ -331,7 +346,7 @@ int run(const Options& options) {
         return 1;
     }
 
-    if (stopping.load(std::memory_order_relaxed)) {
+    if (stopping.load(std::memory_order_relaxed) || owner_exited(owner)) {
         return 0;
     }
     std::array<std::uint8_t, 47> initial_state{};
@@ -351,7 +366,7 @@ int run(const Options& options) {
     }
     std::cout << "Controller Bridge running. Press Ctrl-C to stop." << std::endl;
 
-    const bool success = relay_reports(bt, usb, audio_status);
+    const bool success = relay_reports(bt, usb, audio_status, owner);
     audio.request_stop();
     audio.join();
 
@@ -398,5 +413,19 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    return run(options);
+    int owner = -1;
+    if (const char* raw = std::getenv("DS5B_OWNER_PID")) {
+        pid_t pid{};
+        const auto end = raw + std::strlen(raw);
+        const auto parsed = std::from_chars(raw, end, pid);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || pid <= 1 || pid == getpid()) return 2;
+        owner = static_cast<int>(syscall(SYS_pidfd_open, pid, 0));
+        if (owner < 0 || owner_exited(owner)) {
+            std::cerr << "Controller Bridge session is no longer available.\n";
+            return 1;
+        }
+    }
+    const int result = run(options, owner);
+    if (owner >= 0) close(owner);
+    return result;
 }

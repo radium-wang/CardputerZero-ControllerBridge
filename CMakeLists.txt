@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(cardputerzero_controllerbridge VERSION 0.1.0 LANGUAGES C CXX)
+project(ds5b VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,7 +20,7 @@ add_executable(controllerbridge
 target_compile_options(controllerbridge PRIVATE -fsigned-char -Wall -Wextra)
 target_link_libraries(controllerbridge PRIVATE ALSA::ALSA PkgConfig::OPUS Threads::Threads)
 
-install(TARGETS controllerbridge RUNTIME DESTINATION lib/cardputerzero-controllerbridge)
+install(TARGETS controllerbridge RUNTIME DESTINATION lib/ds5b)
 
 add_library(render SHARED device/render.c)
 set_target_properties(render PROPERTIES PREFIX "")

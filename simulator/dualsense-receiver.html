@@ -23,10 +23,10 @@
                 <button type="button" id="ds-gyro-exit"><kbd class="ds-keycap">Esc</kbd> 退出</button></div></div>
           </div>
           <div id="ds-feedback" hidden>
-            <div class="ds-fx-line"><span>握把振动</span><div><button data-effect="vibeL">左握把</button><button data-effect="vibeR">右握把</button><button data-effect="basic" hidden>基础振动</button></div></div>
+            <div class="ds-fx-line"><span>握把振动</span><div><button data-effect="vibeL">左握把</button><button data-effect="vibeR">右握把</button><button data-effect="vibeBoth">同时振动</button><button data-effect="basic" hidden>基础振动</button></div></div>
             <div class="ds-fx-line" id="ds-trigger-row"><span>扳机阻力</span><div><button data-effect="triggerL">L2</button><button data-effect="triggerR">R2</button></div></div>
             <div id="ds-feedback-message" role="status"></div>
-            <div class="ds-feedback-bottom"><button type="button" id="ds-feedback-stop" disabled>停止</button></div>
+            <div class="ds-feedback-bottom"><button type="button" id="ds-feedback-stop" disabled>停止测试</button></div>
             <div class="ds-key-hints"><span><kbd class="ds-keycap ds-directions" role="img" aria-label="上下左右"><i></i><i></i><i></i><i></i></kbd> 选择</span><span><kbd class="ds-keycap">Enter</kbd> 确认</span>
               <button type="button" id="ds-feedback-return"><kbd class="ds-keycap">Tab</kbd> 按键自检</button>
               <button type="button" data-pages-key aria-controls="ds-rail" aria-label="短按 Esc 或 Home 展开页签"><kbd class="ds-keycap">Esc</kbd> 页签</button></div>
@@ -1581,7 +1581,7 @@ H4sIAAAAAAAC/+y8eTzVzfcAfi0RJT1JaaESraq7vO8WsoQWa7SXJCSyZMtWpH1ftEfa00IiFYmUUnYi
   function makeFeedbackPanel(){
     const panel=get('feedback'), message=get('feedback-message'),halt=get('feedback-stop');
     const buttons=[...panel.querySelectorAll('[data-effect]')];
-    const effectNames={vibeL:'左握把振动',vibeR:'右握把振动',triggerL:'L2 阻力',triggerR:'R2 阻力',basic:'基础振动'};
+    const effectNames={vibeL:'左握把振动',vibeR:'右握把振动',vibeBoth:'双握把振动',triggerL:'L2 阻力',triggerR:'R2 阻力',basic:'基础振动'};
     let session=null,running=null,sequence=0,sessionVersion=0,timer;
     function controls(){
       const supported=session?.effects||[];
@@ -1614,7 +1614,7 @@ H4sIAAAAAAAC/+y8eTzVzfcAfi0RJT1JaaESraq7vO8WsoQWa7SXJCSyZMtWpH1ftEfa00IiFYmUUnYi
       controls();
       if(!connected){message.textContent='连接手柄后即可测试';return;}
       if(!hardware){
-        session.effects=['vibeL','vibeR',...(['ds5','edge'].includes(model)?['triggerL','triggerR']:[])];
+        session.effects=['vibeL','vibeR','vibeBoth',...(['ds5','edge'].includes(model)?['triggerL','triggerR']:[])];
         message.textContent='选择一项查看演示';controls();return;
       }
       message.textContent='正在读取反馈能力…';
@@ -1628,7 +1628,7 @@ H4sIAAAAAAAC/+y8eTzVzfcAfi0RJT1JaaESraq7vO8WsoQWa7SXJCSyZMtWpH1ftEfa00IiFYmUUnYi
       }
       if(version!==sessionVersion)return;
       session.native=native;session.effects=nativeEffects;
-      if(!nativeEffects.includes('vibeL')&&!nativeEffects.includes('vibeR')){
+      if(!nativeEffects.some(key=>key.startsWith('vibe'))){
         session.actuator=window.dsControllerHardware?.currentActuator();
         if(session.actuator)session.effects.push('basic');
       }

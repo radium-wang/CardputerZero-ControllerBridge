@@ -13,7 +13,7 @@ from pathlib import Path
 from queue import SimpleQueue
 
 import hardware
-from display import INK, Screen, pack
+from display import FEEDBACK_ROWS, INK, Screen, pack
 
 EVENT = struct.Struct("@llHHi")
 KEYS = {
@@ -43,9 +43,10 @@ BACK = {"guide": "manage", "results": "guide", "confirm": "home", "gyro": "test"
 
 
 class App:
-    def __init__(self):
+    def __init__(self, auto_start=True):
+        self.auto_start = auto_start
         self.pad = hardware.Pad()
-        self.tab = self.focus = self.width = 0
+        self.tab = self.focus = self.feedback_row = self.width = 0
         self.drawer = False
         self.page = "home"
         self.state = {"known": [], "linked": [], "running": False, "usb": "检查中"}
@@ -69,7 +70,7 @@ class App:
         elif page == "confirm":
             self.tab = 0
         self.note = ""
-        self.focus = 0
+        self.focus = self.feedback_row = 0
         self.dirty = True
         if page == "gyro":
             self.pad.q = (1.0, 0.0, 0.0, 0.0)
@@ -112,7 +113,7 @@ class App:
                 if self.page == page:
                     self.goto("results")
             else:
-                if result != self.state:
+                if result != self.state and self.page != "feedback":
                     self.focus = 0
                 self.state = result
                 if self.note == "状态读取失败":
@@ -120,8 +121,18 @@ class App:
                 if action != "status" and self.page == page:
                     self.goto("home")
             self.dirty = True
+            # Consume the launch attempt once. Never undo a manual stop or
+            # take over USB while the user is navigating or testing feedback.
+            launch = self.auto_start and action == "status" and result is not None
+            if launch:
+                self.auto_start = False
             if self.deferred and self.deferred[2] == self.page:
                 self.schedule(*self.deferred[:2])
+            elif (
+                launch and self.page == "home" and not self.drawer
+                and result["linked"] and result["usb"] == "接口可用" and not result["running"]
+            ):
+                self.schedule("start")
         if now >= self.next_status and not self.pending:
             self.schedule("status")
         if now >= self.next_probe:
@@ -209,18 +220,19 @@ class App:
         if value is not None and (self.state["running"] or self.pending == "start"):
             self.note = "请先停止接收"
             return
-        if value in (0, 1) and not self.pad.bt:
+        if value in hardware.GRIPS and not self.pad.bt:
             self.note = "请用蓝牙连接 DualSense 或 Edge"
             return
         try:
             self.pad.output(value)
-            self.stop_at = time.monotonic() + (18 if value in (0, 1) else 4)
+            self.stop_at = time.monotonic() + (18 if value in hardware.GRIPS else 4)
             self.note = {
                 None: "已停止",
-                0: "左握把 · 小星星",
-                1: "右握把 · 小星星",
-                2: "请按 L2 · 4 秒",
-                3: "请按 R2 · 4 秒",
+                "left": "左握把 · 小星星",
+                "right": "右握把 · 小星星",
+                "both": "双握把 · 小星星",
+                "L2": "请按 L2 · 4 秒",
+                "R2": "请按 R2 · 4 秒",
             }[value]
         except OSError:
             self.note = "请连接 DualSense 或 Edge"
@@ -259,16 +271,16 @@ class App:
             elif self.page == "test" and key == "enter" and self.pad.model == "edge":
                 self.pad.rear = not self.pad.rear
             elif self.page == "feedback":
+                row = FEEDBACK_ROWS[self.feedback_row]
                 if key == "enter":
-                    self.effect(
-                        None if self.focus == 4 or self.focus == self.pad.effect else self.focus
-                    )
-                elif key in ("left", "right") and self.focus != 4:
-                    self.focus ^= 1
-                elif key == "down":
-                    self.focus = 0 if self.focus == 4 else min(4, self.focus + 2)
-                elif key == "up":
-                    self.focus = 4 if self.focus < 2 else self.focus - 2
+                    value = row[self.focus][0]
+                    self.effect(None if value == self.pad.effect else value)
+                elif key in ("left", "right"):
+                    self.focus = (self.focus + (1 if key == "right" else -1)) % len(row)
+                elif key in ("up", "down"):
+                    step = 1 if key == "down" else -1
+                    self.feedback_row = (self.feedback_row + step) % len(FEEDBACK_ROWS)
+                    self.focus = min(self.focus, len(FEEDBACK_ROWS[self.feedback_row]) - 1)
             return
         buttons = self.content()[3]
         if not buttons or self.pending not in (None, "status"):
@@ -309,7 +321,7 @@ class App:
             elif self.page == "test":
                 ui.pad(self.pad)
             else:
-                ui.feedback(self.focus, self.note)
+                ui.feedback(self.feedback_row, self.focus, self.note)
         else:
             label, head, lines, buttons = self.content()
             ui.text(10, 15, label, ui.key)
@@ -373,10 +385,12 @@ def check():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
-    if parser.parse_args().check:
+    parser.add_argument("--no-auto-start", action="store_true", help="Open the UI without starting USB")
+    args = parser.parse_args()
+    if args.check:
         check()
         return
-    app = App()
+    app = App(auto_start=not args.no_auto_start)
     keyboard = os.getenv("APPLAUNCH_LINUX_KEYBOARD_DEVICE") or "/dev/input/cardputer-zero-internal"
     lcd = os.getenv("APPLAUNCH_LINUX_FBDEV_DEVICE") or "/dev/fb0"
     pressed = None
@@ -386,6 +400,7 @@ def main():
         raise KeyboardInterrupt()
 
     signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
     try:
         with open(lcd, "r+b", buffering=0) as fb, open(keyboard, "rb", buffering=0) as keys:
             while True:
@@ -446,6 +461,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        hardware.cancel_commands()
         app.pad.close()
 
 

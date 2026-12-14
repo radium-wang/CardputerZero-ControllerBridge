@@ -1,13 +1,13 @@
 #!/bin/sh
 
-bridge=/usr/lib/cardputerzero-controllerbridge/controllerbridge
-unit=cardputerzero-controllerbridge.service
+bridge=/usr/lib/ds5b/controllerbridge
+unit=ds5b.service
 
 usage() {
     cat <<'EOF'
-Usage: cardputerzero-controllerbridge [start|stop|status|pair|logs|help]
+Usage: ds5b [start|stop|status|pair|logs|help]
 
-  start [bridge options]  Start the bridge with sudo
+  start [bridge options]  Run in this terminal until Ctrl-C
   stop                    Stop the bridge with sudo
   status                  Show whether the bridge is running
   pair                    Open Bluetooth controller pairing
@@ -44,7 +44,8 @@ status_bridge() {
 }
 
 start_bridge() {
-    # APPLaunch calls this via sudo. A terminal may call it directly.
+    # In a terminal the waiting systemd-run process owns the relay. APPLaunch
+    # supplies its own PID so that closing the UI also ends the relay.
     uid=$(id -u) || return 1
     if [ "$uid" = 0 ]; then uid=${SUDO_UID-}; fi
     case "$uid" in
@@ -72,7 +73,7 @@ start_bridge() {
     done
     if [ ! -e "$controller" ]; then
         printf '%s\n' 'No USB device controller. Check the Slave switch and enable peripheral mode.' \
-            'USB-C2 setup: /usr/share/doc/cardputerzero-controllerbridge/README.md' >&2
+            'USB-C2 setup: /usr/share/doc/ds5b/README.md' >&2
         return 1
     fi
     printf 'Starting bridge. sudo may ask for your password.\n'
@@ -83,12 +84,16 @@ start_bridge() {
             return 1
         fi
     fi
-    if admin /usr/bin/systemd-run --unit="$unit" --collect --quiet \
+    set -- --unit="$unit" --collect --quiet \
         --uid="$uid" --expand-environment=no --property=NoNewPrivileges=yes \
         --property="ExecStartPre=!$bridge --prepare-usb $uid${udc:+ $udc}" \
         --property="ExecStopPost=!$bridge --release-usb" \
         --property=Type=notify --property=NotifyAccess=main \
-        --property=TimeoutStartSec=25s --property=TimeoutStopSec=15s -- "$bridge" "$@"; then
+        --property=TimeoutStartSec=25s --property=TimeoutStopSec=15s -- "$bridge" "$@"
+    if [ -z "$app_pid" ]; then
+        exec /usr/bin/systemd-run --wait --setenv="DS5B_OWNER_PID=$$" "$@"
+    fi
+    if /usr/bin/systemd-run --setenv="DS5B_OWNER_PID=$app_pid" "$@"; then
         status_bridge
     else
         printf '%s\n' 'Bridge could not start. Open Logs for details.' >&2
@@ -137,7 +142,17 @@ show_logs() {
 case "${1-}" in
     '')
         usage ;;
-    start) shift; start_bridge "$@" ;;
+    start)
+        if [ "$(id -u)" != 0 ]; then exec sudo -- /usr/bin/ds5b "$@"; fi
+        app_pid=
+        shift
+        start_bridge "$@" ;;
+    start-app)
+        [ "$(id -u)" = 0 ] && [ "$#" = 2 ] || exit 2
+        app_pid=$2
+        case "$app_pid" in ''|0|1|*[!0-9]*) exit 2 ;; esac
+        [ -d "/proc/$app_pid" ] || exit 1
+        start_bridge ;;
     stop) stop_bridge ;;
     status) status_bridge ;;
     pair) pair_controller ;;
